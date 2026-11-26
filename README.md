@@ -2,7 +2,7 @@
 
 NTRIP-Accounts is a per-account NTRIP proxy for **legacy clients that do not send a username and password**. It sits in front of Trimble IBSS (`share.ibss.trimble.com:2101`) and is designed to run on the same host as [NTRIP-Nearest](https://github.com/gkirk/NTRIP-Nearest).
 
-**Current version:** 1.4.0
+**Current version:** 1.4.1
 
 ## Why it exists
 

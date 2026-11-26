@@ -19,11 +19,15 @@ func mergeUpstreamHeaders(client map[string][]string, cred Credentials, userAgen
 		if len(vals) == 0 {
 			continue
 		}
-		if len(vals) == 1 {
-			out[key] = vals[0]
-		} else {
-			out[key] = strings.Join(vals, ", ")
+		val := vals[0]
+		if len(vals) > 1 {
+			val = strings.Join(vals, ", ")
 		}
+		// Never forward empty/malformed Basic auth to IBSS.
+		if strings.EqualFold(key, "Authorization") && !meaningfulBasicAuth(val) {
+			continue
+		}
+		out[key] = val
 	}
 
 	for key, val := range overrides {
@@ -59,6 +63,23 @@ func skipClientHeader(name string) bool {
 
 func basicAuth(username, password string) string {
 	return "Basic " + base64.StdEncoding.EncodeToString([]byte(username+":"+password))
+}
+
+func meaningfulBasicAuth(auth string) bool {
+	const prefix = "basic "
+	if len(auth) < len(prefix) || !strings.EqualFold(auth[:len(prefix)], prefix) {
+		return strings.TrimSpace(auth) != "" && !strings.EqualFold(strings.TrimSpace(auth), "Basic")
+	}
+	payload := strings.TrimSpace(auth[len(prefix):])
+	if payload == "" {
+		return false
+	}
+	decoded, err := base64.StdEncoding.DecodeString(payload)
+	if err != nil {
+		return false
+	}
+	user, pass, _ := strings.Cut(string(decoded), ":")
+	return user != "" || pass != ""
 }
 
 func sortedHeaderKeys(headers map[string]string) []string {

@@ -82,18 +82,51 @@ func ReadRequest(reader *bufio.Reader) (Request, error) {
 	}
 
 	if auth := first(req.Headers, "Authorization"); auth != "" {
-		req.HasAuth = true
-		if strings.HasPrefix(auth, "Basic ") {
-			decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(auth[6:]))
-			if err == nil {
-				user, pass, _ := strings.Cut(string(decoded), ":")
-				req.Username = user
-				req.Password = pass
-			}
+		user, pass, ok := parseBasicAuth(auth)
+		if ok && (user != "" || pass != "") {
+			req.HasAuth = true
+			req.Username = user
+			req.Password = pass
+		} else {
+			// Clients sometimes send "Authorization: Basic" (or Basic with empty
+			// user/pass). Treat that as unauthenticated and drop the header so it
+			// is not forwarded to IBSS (which returns 500 for empty Basic).
+			deleteHeader(req.Headers, "Authorization")
 		}
 	}
 	req.NtripGGA = first(req.Headers, "Ntrip-GGA")
 	return req, nil
+}
+
+// parseBasicAuth extracts username/password from an Authorization header value.
+// ok is false when the scheme is not Basic or the payload is missing/invalid.
+func parseBasicAuth(auth string) (username, password string, ok bool) {
+	const prefix = "basic "
+	if len(auth) < len(prefix) || !strings.EqualFold(auth[:len(prefix)], prefix) {
+		// "Basic" with no space/payload
+		if strings.EqualFold(strings.TrimSpace(auth), "Basic") {
+			return "", "", false
+		}
+		return "", "", false
+	}
+	payload := strings.TrimSpace(auth[len(prefix):])
+	if payload == "" {
+		return "", "", false
+	}
+	decoded, err := base64.StdEncoding.DecodeString(payload)
+	if err != nil {
+		return "", "", false
+	}
+	user, pass, _ := strings.Cut(string(decoded), ":")
+	return user, pass, true
+}
+
+func deleteHeader(h map[string][]string, key string) {
+	for k := range h {
+		if strings.EqualFold(k, key) {
+			delete(h, k)
+		}
+	}
 }
 
 func (r Request) FormatForLog() string {
