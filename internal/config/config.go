@@ -1,0 +1,61 @@
+package config
+
+import (
+	"fmt"
+	"time"
+)
+
+const (
+	DefaultAdminAddr    = "127.0.0.1:3000"
+	DefaultListenHost   = "0.0.0.0"
+	DefaultUpstreamHost = "share.ibss.trimble.com"
+	DefaultUpstreamPort = 2101
+	DefaultUserAgent    = "NTRIP-JCMBsoft-3rd-Party"
+	DefaultDBPath       = "data/ntrip-accounts.db"
+	DefaultDialTimeout  = 10 * time.Second
+	DefaultPublicURL    = "http://127.0.0.1:3000"
+	ConfigPort          = 3000 // admin / configuration HTTP port
+	FirstAccountPort    = 3001 // first auto-assigned NTRIP account port
+	CASHost             = "3rdParty.TrimbleTools.com"
+	CASOperator         = "JCMBsoft"
+	CASCountry          = "NZL"
+	CASFallbackHost     = "share.ibss.trimble.com"
+	CASFallbackPort     = 2101
+
+	// BootstrapEmail is always granted membership on orphan accounts at startup.
+	BootstrapEmail = "Geoffrey_Kirk@Trimble.com"
+
+	MailgunDomain       = "login.trimbletools.com"
+	MailgunFrom         = "NTRIP-Accounts <noreply@login.trimbletools.com>"
+	MailgunSecretsFile  = "secrets/mailgun_api_key"
+)
+
+// Config holds process-wide settings. NTRIP listen ports are per-account in the database.
+type Config struct {
+	AdminAddr       string
+	ListenHost      string
+	UpstreamHost    string
+	UpstreamPort    int
+	UserAgent       string
+	DBPath          string
+	UpstreamBaseURL string
+	DialTimeout     time.Duration
+	VerboseLevel    int
+	PublicURL       string
+	MailgunAPIKey   string
+}
+
+func Default() Config {
+	c := Config{
+		AdminAddr:    DefaultAdminAddr,
+		ListenHost:   DefaultListenHost,
+		UpstreamHost: DefaultUpstreamHost,
+		UpstreamPort: DefaultUpstreamPort,
+		UserAgent:    DefaultUserAgent,
+		DBPath:       DefaultDBPath,
+		DialTimeout:  DefaultDialTimeout,
+		PublicURL:    DefaultPublicURL,
+	}
+	c.UpstreamBaseURL = fmt.Sprintf("http://%s:%d", c.UpstreamHost, c.UpstreamPort)
+	return c
+}

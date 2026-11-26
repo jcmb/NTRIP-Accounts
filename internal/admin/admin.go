@@ -1,0 +1,666 @@
+package admin
+
+import (
+	"fmt"
+	"html/template"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+
+	"github.com/gkirk/NTRIP-Accounts/internal/config"
+	"github.com/gkirk/NTRIP-Accounts/internal/mail"
+	"github.com/gkirk/NTRIP-Accounts/internal/server"
+	"github.com/gkirk/NTRIP-Accounts/internal/store"
+)
+
+const sharedCSS = `
+body { font-family: system-ui, sans-serif; margin: 2rem; color: #1a1a1a; max-width: 960px; }
+h1 { font-size: 1.4rem; margin-bottom: 0.25rem; }
+h2 { font-size: 1.1rem; margin-top: 1.75rem; }
+p.meta { color: #555; margin-top: 0; }
+table { border-collapse: collapse; width: 100%; margin-top: 0.75rem; font-size: 0.9rem; }
+th, td { border: 1px solid #ccc; padding: 0.4rem 0.55rem; text-align: left; vertical-align: top; }
+th { background: #f4f4f4; }
+tr:nth-child(even) { background: #fafafa; }
+.ok { color: #0a7; }
+.down { color: #c33; }
+.warn { color: #a60; }
+.flash { background: #eef6ff; border: 1px solid #bcd; padding: 0.75rem 1rem; margin: 1rem 0; }
+.err { background: #fff0f0; border-color: #e99; }
+.warning { background: #fff8e6; border: 1px solid #e0c36a; padding: 0.75rem 1rem; margin: 1rem 0; }
+form.inline { display: inline; }
+form.block { margin: 1rem 0; padding: 1rem; border: 1px solid #ddd; background: #fafafa; }
+label { display: block; margin: 0.4rem 0 0.15rem; font-size: 0.9rem; }
+label.inline { display: inline-flex; align-items: center; gap: 0.4rem; margin-top: 0.35rem; }
+input[type=text], input[type=password], input[type=email], input[type=number] { padding: 0.35rem 0.5rem; min-width: 14rem; }
+.pw-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
+button, .btn { margin-top: 0.5rem; padding: 0.35rem 0.75rem; cursor: pointer; }
+.muted { color: #666; font-size: 0.9rem; }
+code { background: #f0f0f0; padding: 0.1rem 0.3rem; }
+a { color: #06c; }
+.nav { margin-bottom: 1rem; }
+`
+
+var loginTmpl = template.Must(template.New("login").Parse(`<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sign in — NTRIP-Accounts</title>
+<style>` + sharedCSS + `</style>
+</head>
+<body>
+<h1>NTRIP-Accounts</h1>
+<p class="meta">v{{.Version}} · sign in with an email login link</p>
+{{if .Flash}}<p class="flash {{if .FlashErr}}err{{end}}">{{.Flash}}</p>{{end}}
+<form class="block" method="post" action="/login">
+<label>Email</label>
+<input type="email" name="email" value="{{.Email}}" required autocomplete="username" autofocus>
+<button type="submit">Email me a login link</button>
+</form>
+<p class="muted">No password. We email a one-time link that expires in 15 minutes.</p>
+</body>
+</html>`))
+
+var pageTmpl = template.Must(template.New("admin").Parse(`<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>NTRIP-Accounts</title>
+<style>` + sharedCSS + `</style>
+</head>
+<body>
+<p class="nav">Signed in as <code>{{.Email}}</code> · <a href="/logout">Sign out</a></p>
+<h1>Your accounts</h1>
+<p class="meta">v{{.Version}} · upstream {{.Upstream}}</p>
+{{if .Flash}}<p class="flash {{if .FlashErr}}err{{end}}">{{.Flash}}</p>{{end}}
+
+<h2>Accounts</h2>
+{{if .Accounts}}
+<table>
+<thead>
+<tr>
+<th>Name</th>
+<th>Port</th>
+<th>Mountpoints</th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+{{range .Accounts}}
+<tr>
+<td><a href="/account?id={{.ID}}">{{.Name}}</a></td>
+<td><code>{{.Port}}</code></td>
+<td>{{.MountCount}} up / {{.MountTotal}}{{if .DownCount}} <span class="down">({{.DownCount}} down)</span>{{end}}</td>
+<td>
+<form class="inline" method="post" action="/account/delete" onsubmit="return confirm('Delete account {{.Name}}?');">
+<input type="hidden" name="id" value="{{.ID}}">
+<button type="submit">Delete</button>
+</form>
+</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+{{else}}
+<p class="muted">No accounts yet for this email. Create one below.</p>
+{{end}}
+
+<form class="block" method="post" action="/account/create">
+<h2 style="margin-top:0">Create account</h2>
+<label>Name</label>
+<input type="text" name="name" required placeholder="Customer A">
+<p class="muted">NTRIP listen port is assigned automatically (next free port from {{.FirstPort}}). You become the first user of the account.</p>
+<button type="submit">Create</button>
+</form>
+</body>
+</html>`))
+
+var accountTmpl = template.Must(template.New("account").Parse(`<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{{.Account.Name}} — NTRIP-Accounts</title>
+<style>` + sharedCSS + `</style>
+</head>
+<body>
+<p class="nav"><a href="/">&larr; Your accounts</a> · Signed in as <code>{{.Email}}</code> · <a href="/logout">Sign out</a></p>
+<h1>{{.Account.Name}}</h1>
+<p class="meta">Listen <code>{{.ListenHost}}:{{.Account.Port}}</code></p>
+{{if .Flash}}<p class="flash {{if .FlashErr}}err{{end}}">{{.Flash}}</p>{{end}}
+{{if .HasCMRx}}<p class="warning"><strong>Warning:</strong> One or more mountpoints use CMRx format. CMRx will not work with 3rd parties.</p>{{end}}
+
+<form class="block" method="post" action="/account/update">
+<input type="hidden" name="id" value="{{.Account.ID}}">
+<h2 style="margin-top:0">Settings</h2>
+<label>Name</label>
+<input type="text" name="name" value="{{.Account.Name}}" required>
+<p class="muted">Listen port <code>{{.Account.Port}}</code> is assigned automatically and cannot be changed.</p>
+<button type="submit">Save</button>
+</form>
+
+<form class="block" method="post" action="/account/import">
+<input type="hidden" name="id" value="{{.Account.ID}}">
+<h2 style="margin-top:0">Add stream from IBSS</h2>
+<p class="muted">Enter a username and password to fetch stream details from <code>share.ibss.trimble.com</code>. Usually one stream is returned; if multiple are returned, each is stored. Credentials are stored on each stream only if you choose to save them (needed for health checks).</p>
+<label>Username</label>
+<input type="text" name="username" value="{{.ImportUsername}}" autocomplete="off" required>
+<label>Password</label>
+<div class="pw-row">
+<input type="password" id="import-password" name="password" value="{{.ImportPassword}}" autocomplete="off" required>
+<label class="inline"><input type="checkbox" id="show-password" onclick="togglePassword()"> Show password</label>
+</div>
+<label><input type="checkbox" name="save_credentials" value="1" {{if .ImportSave}}checked{{end}}> Save username and password with the stream</label>
+<button type="submit">Add Stream</button>
+</form>
+
+<h2>Users</h2>
+<p class="muted">Any user of this account can add or remove others. The last user cannot be removed.</p>
+{{if .Members}}
+<table>
+<thead><tr><th>Email</th><th></th></tr></thead>
+<tbody>
+{{range .Members}}
+<tr>
+<td>{{.Email}}</td>
+<td>
+{{if $.CanRemoveMembers}}
+<form class="inline" method="post" action="/account/member/remove" onsubmit="return confirm('Remove {{.Email}} from this account?');">
+<input type="hidden" name="account_id" value="{{$.Account.ID}}">
+<input type="hidden" name="email" value="{{.Email}}">
+<button type="submit">Remove</button>
+</form>
+{{else}}
+<span class="muted">last user</span>
+{{end}}
+</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+{{end}}
+<form class="block" method="post" action="/account/member/add">
+<input type="hidden" name="account_id" value="{{.Account.ID}}">
+<label>Add user by email</label>
+<input type="email" name="email" required placeholder="colleague@example.com">
+<button type="submit">Add user</button>
+</form>
+
+<h2>Mountpoints ({{len .Mountpoints}})</h2>
+{{if .Mountpoints}}
+<table>
+<thead><tr><th>Mountpoint</th><th>Server name</th><th>Format</th><th>User</th><th>Password</th><th>Status</th><th>Notes</th><th></th></tr></thead>
+<tbody>
+{{range .Mountpoints}}
+<tr>
+<td><code>{{.Mountpoint}}</code></td>
+<td>{{if .ServerName}}{{.ServerName}}{{else}}—{{end}}</td>
+<td>{{.Format}}</td>
+<td>{{if .Username}}{{.Username}}{{else}}—{{end}}</td>
+<td>{{if .PasswordSaved}}saved{{else}}not saved{{end}}</td>
+<td>
+{{if .Up}}<span class="ok">up</span>{{else}}<span class="down">down</span>{{end}}
+{{if .LastChecked}} · last check {{.LastChecked}}{{else}} · never checked{{end}}
+</td>
+<td>{{if .IsCMRx}}<span class="warn">Warning: CMRx will not work with 3rd parties</span>{{else}}—{{end}}</td>
+<td>
+<form class="inline" method="post" action="/mountpoint/delete" onsubmit="return confirm('Delete mountpoint {{.Mountpoint}}?');">
+<input type="hidden" name="account_id" value="{{$.Account.ID}}">
+<input type="hidden" name="id" value="{{.ID}}">
+<button type="submit">Delete</button>
+</form>
+</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+{{else}}
+<p class="muted">No mountpoints stored. Add a stream from IBSS above.</p>
+{{end}}
+<script>
+function togglePassword() {
+  var input = document.getElementById('import-password');
+  var show = document.getElementById('show-password');
+  if (!input || !show) return;
+  input.type = show.checked ? 'text' : 'password';
+}
+</script>
+</body>
+</html>`))
+
+type Server struct {
+	mgr        *server.Manager
+	mailer     *mail.Sender
+	listenHost string
+	upstream   string
+	publicURL  string
+	version    string
+	logger     *slog.Logger
+}
+
+type Options struct {
+	ListenHost string
+	Upstream   string
+	PublicURL  string
+	Version    string
+	Mailer     *mail.Sender
+	Logger     *slog.Logger
+}
+
+func New(mgr *server.Manager, opts Options) *Server {
+	if opts.Logger == nil {
+		opts.Logger = slog.Default()
+	}
+	if opts.Mailer == nil {
+		opts.Mailer = mail.New(mail.Config{}, opts.Logger)
+	}
+	if opts.PublicURL == "" {
+		opts.PublicURL = config.DefaultPublicURL
+	}
+	return &Server{
+		mgr:        mgr,
+		mailer:     opts.Mailer,
+		listenHost: opts.ListenHost,
+		upstream:   opts.Upstream,
+		publicURL:  opts.PublicURL,
+		version:    opts.Version,
+		logger:     opts.Logger,
+	}
+}
+
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/login", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			s.handleLoginPost(w, r)
+			return
+		}
+		s.handleLoginGet(w, r)
+	})
+	mux.HandleFunc("/login/verify", s.handleLoginVerify)
+	mux.HandleFunc("/logout", s.handleLogout)
+
+	mux.HandleFunc("/", s.withAuth(s.handleIndex))
+	mux.HandleFunc("/account", s.withAuth(s.handleAccount))
+	mux.HandleFunc("/account/create", s.withAuth(s.handleCreate))
+	mux.HandleFunc("/account/update", s.withAuth(s.handleUpdate))
+	mux.HandleFunc("/account/delete", s.withAuth(s.handleDelete))
+	mux.HandleFunc("/account/import", s.withAuth(s.handleImport))
+	mux.HandleFunc("/account/member/add", s.withAuth(s.handleMemberAdd))
+	mux.HandleFunc("/account/member/remove", s.withAuth(s.handleMemberRemove))
+	mux.HandleFunc("/mountpoint/delete", s.withAuth(s.handleDeleteMountpoint))
+	return mux
+}
+
+type loginData struct {
+	Version  string
+	Flash    string
+	FlashErr bool
+	Email    string
+}
+
+type accountRow struct {
+	ID         int64
+	Name       string
+	Port       int
+	MountCount int
+	MountTotal int
+	DownCount  int
+}
+
+type indexData struct {
+	Email      string
+	Version    string
+	Upstream   string
+	Accounts   []accountRow
+	Flash      string
+	FlashErr   bool
+	FirstPort  int
+	ConfigPort int
+}
+
+type mountpointRow struct {
+	ID            int64
+	Mountpoint    string
+	ServerName    string
+	Format        string
+	Username      string
+	PasswordSaved bool
+	Up            bool
+	LastChecked   string
+	IsCMRx        bool
+}
+
+type memberRow struct {
+	Email string
+}
+
+type accountData struct {
+	Email            string
+	Version          string
+	ListenHost       string
+	Account          store.Account
+	Mountpoints      []mountpointRow
+	Members          []memberRow
+	CanRemoveMembers bool
+	HasCMRx          bool
+	Flash            string
+	FlashErr         bool
+	ImportUsername   string
+	ImportPassword   string
+	ImportSave       bool
+}
+
+type importForm struct {
+	Username string
+	Password string
+	Save     bool
+}
+
+func strField(strLine string, index int) string {
+	parts := strings.Split(strLine, ";")
+	if index < 0 || index >= len(parts) {
+		return ""
+	}
+	return strings.TrimSpace(parts[index])
+}
+
+// strServerName returns the Identifier field from an NTRIP STR line (index 2).
+func strServerName(strLine string) string {
+	return strField(strLine, 2)
+}
+
+func strFormat(strLine string) string {
+	return strField(strLine, 3)
+}
+
+func isCMRxFormat(format string) bool {
+	return strings.EqualFold(strings.TrimSpace(format), "CMRx")
+}
+
+func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/" {
+		http.NotFound(w, r)
+		return
+	}
+	email := emailFromContext(r.Context())
+	ctx := r.Context()
+	accounts, err := s.mgr.Store().ListAccountsForEmail(ctx, email)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	rows := make([]accountRow, 0, len(accounts))
+	for _, a := range accounts {
+		mps, _ := s.mgr.Store().ListMountpoints(ctx, a.ID)
+		down := 0
+		for _, m := range mps {
+			if !m.Up {
+				down++
+			}
+		}
+		rows = append(rows, accountRow{
+			ID:         a.ID,
+			Name:       a.Name,
+			Port:       a.Port,
+			MountCount: len(mps) - down,
+			MountTotal: len(mps),
+			DownCount:  down,
+		})
+	}
+	flash, flashErr := takeFlash(w, r)
+	_ = pageTmpl.Execute(w, indexData{
+		Email:      email,
+		Version:    s.version,
+		Upstream:   s.upstream,
+		Accounts:   rows,
+		Flash:      flash,
+		FlashErr:   flashErr,
+		FirstPort:  config.FirstAccountPort,
+		ConfigPort: config.ConfigPort,
+	})
+}
+
+func (s *Server) handleAccount(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.URL.Query().Get("id"), 10, 64)
+	if err != nil {
+		http.Error(w, "invalid id", 400)
+		return
+	}
+	if _, ok := s.requireAccountMember(w, r, id); !ok {
+		return
+	}
+	flash, flashErr := takeFlash(w, r)
+	s.renderAccount(w, r, id, importForm{Save: true}, flash, flashErr)
+}
+
+func (s *Server) renderAccount(w http.ResponseWriter, r *http.Request, id int64, form importForm, flash string, flashErr bool) {
+	email := emailFromContext(r.Context())
+	ctx := r.Context()
+	acct, err := s.mgr.Store().GetAccount(ctx, id)
+	if err != nil {
+		http.Error(w, "account not found", 404)
+		return
+	}
+	mps, err := s.mgr.Store().ListMountpoints(ctx, id)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	rows := make([]mountpointRow, 0, len(mps))
+	hasCMRx := false
+	for _, m := range mps {
+		format := strFormat(m.STRLine)
+		cmrx := isCMRxFormat(format)
+		if cmrx {
+			hasCMRx = true
+		}
+		lastChecked := ""
+		if m.HasLastCheck {
+			lastChecked = m.LastCheckedAt.Local().Format("2006-01-02 15:04:05")
+		}
+		rows = append(rows, mountpointRow{
+			ID:            m.ID,
+			Mountpoint:    m.Mountpoint,
+			ServerName:    strServerName(m.STRLine),
+			Format:        format,
+			Username:      m.Username,
+			PasswordSaved: m.Password != "",
+			Up:            m.Up,
+			LastChecked:   lastChecked,
+			IsCMRx:        cmrx,
+		})
+	}
+	members, _ := s.mgr.Store().ListAccountMembers(ctx, id)
+	memberRows := make([]memberRow, 0, len(members))
+	for _, m := range members {
+		memberRows = append(memberRows, memberRow{Email: m})
+	}
+	_ = accountTmpl.Execute(w, accountData{
+		Email:            email,
+		Version:          s.version,
+		ListenHost:       s.listenHost,
+		Account:          acct,
+		Mountpoints:      rows,
+		Members:          memberRows,
+		CanRemoveMembers: len(members) > 1,
+		HasCMRx:          hasCMRx,
+		Flash:            flash,
+		FlashErr:         flashErr,
+		ImportUsername:   form.Username,
+		ImportPassword:   form.Password,
+		ImportSave:       form.Save,
+	})
+}
+
+func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "POST required", 405)
+		return
+	}
+	email := emailFromContext(r.Context())
+	name := strings.TrimSpace(r.FormValue("name"))
+	acct, err := s.mgr.Store().CreateAccountWithOwner(r.Context(), name, email, config.FirstAccountPort, config.ConfigPort)
+	if err != nil {
+		redirectFlash(w, r, "/", err.Error(), true)
+		return
+	}
+	if err := s.mgr.Reload(r.Context()); err != nil {
+		redirectFlash(w, r, fmt.Sprintf("/account?id=%d", acct.ID), "Created but listen failed: "+err.Error(), true)
+		return
+	}
+	redirectFlash(w, r, fmt.Sprintf("/account?id=%d", acct.ID),
+		fmt.Sprintf("Account created on port %d", acct.Port), false)
+}
+
+func (s *Server) handleUpdate(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "POST required", 405)
+		return
+	}
+	id, _ := strconv.ParseInt(r.FormValue("id"), 10, 64)
+	if _, ok := s.requireAccountMember(w, r, id); !ok {
+		return
+	}
+	name := strings.TrimSpace(r.FormValue("name"))
+	if err := s.mgr.Store().UpdateAccountName(r.Context(), id, name); err != nil {
+		redirectFlash(w, r, fmt.Sprintf("/account?id=%d", id), err.Error(), true)
+		return
+	}
+	redirectFlash(w, r, fmt.Sprintf("/account?id=%d", id), "Account updated", false)
+}
+
+func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "POST required", 405)
+		return
+	}
+	id, _ := strconv.ParseInt(r.FormValue("id"), 10, 64)
+	if _, ok := s.requireAccountMember(w, r, id); !ok {
+		return
+	}
+	ctx := r.Context()
+	if err := s.mgr.Store().DeleteAccount(ctx, id); err != nil {
+		redirectFlash(w, r, "/", err.Error(), true)
+		return
+	}
+	_ = s.mgr.Reload(ctx)
+	redirectFlash(w, r, "/", "Account deleted", false)
+}
+
+func (s *Server) handleImport(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "POST required", 405)
+		return
+	}
+	id, _ := strconv.ParseInt(r.FormValue("id"), 10, 64)
+	if _, ok := s.requireAccountMember(w, r, id); !ok {
+		return
+	}
+	username := strings.TrimSpace(r.FormValue("username"))
+	password := r.FormValue("password")
+	save := r.FormValue("save_credentials") == "1"
+	form := importForm{Username: username, Password: password, Save: save}
+	if username == "" || password == "" {
+		s.renderAccount(w, r, id, form, "username and password required", true)
+		return
+	}
+	n, err := s.mgr.ImportMountpoints(r.Context(), id, username, password, save)
+	if err != nil {
+		s.renderAccount(w, r, id, form, err.Error(), true)
+		return
+	}
+	msg := fmt.Sprintf("Added %d stream", n)
+	if n != 1 {
+		msg = fmt.Sprintf("Added %d streams", n)
+	}
+	if save {
+		msg += " (password saved)"
+	} else {
+		msg += " (password not saved)"
+	}
+	redirectFlash(w, r, fmt.Sprintf("/account?id=%d", id), msg, false)
+}
+
+func (s *Server) handleDeleteMountpoint(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "POST required", 405)
+		return
+	}
+	accountID, _ := strconv.ParseInt(r.FormValue("account_id"), 10, 64)
+	if _, ok := s.requireAccountMember(w, r, accountID); !ok {
+		return
+	}
+	id, _ := strconv.ParseInt(r.FormValue("id"), 10, 64)
+	if err := s.mgr.Store().DeleteMountpoint(r.Context(), accountID, id); err != nil {
+		redirectFlash(w, r, fmt.Sprintf("/account?id=%d", accountID), err.Error(), true)
+		return
+	}
+	redirectFlash(w, r, fmt.Sprintf("/account?id=%d", accountID), "Mountpoint deleted", false)
+}
+
+func (s *Server) handleMemberAdd(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "POST required", 405)
+		return
+	}
+	accountID, _ := strconv.ParseInt(r.FormValue("account_id"), 10, 64)
+	if _, ok := s.requireAccountMember(w, r, accountID); !ok {
+		return
+	}
+	email := strings.TrimSpace(r.FormValue("email"))
+	if err := s.mgr.Store().AddAccountMember(r.Context(), accountID, email); err != nil {
+		redirectFlash(w, r, fmt.Sprintf("/account?id=%d", accountID), err.Error(), true)
+		return
+	}
+	redirectFlash(w, r, fmt.Sprintf("/account?id=%d", accountID), "User added", false)
+}
+
+func (s *Server) handleMemberRemove(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "POST required", 405)
+		return
+	}
+	accountID, _ := strconv.ParseInt(r.FormValue("account_id"), 10, 64)
+	if _, ok := s.requireAccountMember(w, r, accountID); !ok {
+		return
+	}
+	email := strings.TrimSpace(r.FormValue("email"))
+	if err := s.mgr.Store().RemoveAccountMember(r.Context(), accountID, email); err != nil {
+		redirectFlash(w, r, fmt.Sprintf("/account?id=%d", accountID), err.Error(), true)
+		return
+	}
+	redirectFlash(w, r, fmt.Sprintf("/account?id=%d", accountID), "User removed", false)
+}
+
+func redirectFlash(w http.ResponseWriter, r *http.Request, path, msg string, isErr bool) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     "flash",
+		Value:    url.QueryEscape(msg),
+		Path:     "/",
+		MaxAge:   60,
+		HttpOnly: true,
+	})
+	if isErr {
+		http.SetCookie(w, &http.Cookie{Name: "flash_err", Value: "1", Path: "/", MaxAge: 60, HttpOnly: true})
+	} else {
+		http.SetCookie(w, &http.Cookie{Name: "flash_err", Value: "", Path: "/", MaxAge: -1, HttpOnly: true})
+	}
+	http.Redirect(w, r, path, http.StatusSeeOther)
+}
+
+func takeFlash(w http.ResponseWriter, r *http.Request) (string, bool) {
+	c, err := r.Cookie("flash")
+	if err != nil || c.Value == "" {
+		return "", false
+	}
+	isErr := false
+	if e, err := r.Cookie("flash_err"); err == nil && e.Value == "1" {
+		isErr = true
+	}
+	http.SetCookie(w, &http.Cookie{Name: "flash", Value: "", Path: "/", MaxAge: -1, HttpOnly: true})
+	http.SetCookie(w, &http.Cookie{Name: "flash_err", Value: "", Path: "/", MaxAge: -1, HttpOnly: true})
+	msg, _ := url.QueryUnescape(c.Value)
+	return msg, isErr
+}

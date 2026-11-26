@@ -1,0 +1,174 @@
+package admin
+
+import (
+	"context"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/gkirk/NTRIP-Accounts/internal/store"
+)
+
+type ctxKey int
+
+const (
+	ctxEmailKey ctxKey = iota
+	sessionCookieName      = "ntrip_accounts_session"
+	rememberEmailCookieName = "ntrip_accounts_email"
+	rememberEmailMaxAge     = 365 * 24 * 60 * 60 // 1 year
+)
+
+func (s *Server) withAuth(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		email, err := s.sessionEmail(r)
+		if err != nil || email == "" {
+			http.Redirect(w, r, "/login", http.StatusSeeOther)
+			return
+		}
+		ctx := context.WithValue(r.Context(), ctxEmailKey, email)
+		next(w, r.WithContext(ctx))
+	}
+}
+
+func emailFromContext(ctx context.Context) string {
+	v, _ := ctx.Value(ctxEmailKey).(string)
+	return v
+}
+
+func (s *Server) sessionEmail(r *http.Request) (string, error) {
+	c, err := r.Cookie(sessionCookieName)
+	if err != nil || c.Value == "" {
+		return "", err
+	}
+	return s.mgr.Store().SessionEmail(r.Context(), c.Value)
+}
+
+func (s *Server) setSessionCookie(w http.ResponseWriter, sessionID string, expires time.Time) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     sessionCookieName,
+		Value:    sessionID,
+		Path:     "/",
+		Expires:  expires,
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+func (s *Server) clearSessionCookie(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     sessionCookieName,
+		Value:    "",
+		Path:     "/",
+		MaxAge:   -1,
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+func (s *Server) requireAccountMember(w http.ResponseWriter, r *http.Request, accountID int64) (email string, ok bool) {
+	email = emailFromContext(r.Context())
+	if email == "" {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return "", false
+	}
+	member, err := s.mgr.Store().IsAccountMember(r.Context(), accountID, email)
+	if err != nil || !member {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return email, false
+	}
+	return email, true
+}
+
+func (s *Server) setRememberEmailCookie(w http.ResponseWriter, email string) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     rememberEmailCookieName,
+		Value:    url.QueryEscape(email),
+		Path:     "/",
+		MaxAge:   rememberEmailMaxAge,
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+func (s *Server) rememberedEmail(r *http.Request) string {
+	c, err := r.Cookie(rememberEmailCookieName)
+	if err != nil || c.Value == "" {
+		return ""
+	}
+	email, err := url.QueryUnescape(c.Value)
+	if err != nil {
+		return ""
+	}
+	normalized, err := store.NormalizeEmail(email)
+	if err != nil {
+		return ""
+	}
+	return normalized
+}
+
+func (s *Server) handleLoginGet(w http.ResponseWriter, r *http.Request) {
+	if email, err := s.sessionEmail(r); err == nil && email != "" {
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+		return
+	}
+	flash, flashErr := takeFlash(w, r)
+	_ = loginTmpl.Execute(w, loginData{
+		Version:  s.version,
+		Flash:    flash,
+		FlashErr: flashErr,
+		Email:    s.rememberedEmail(r),
+	})
+}
+
+func (s *Server) handleLoginPost(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "POST required", 405)
+		return
+	}
+	email, err := store.NormalizeEmail(r.FormValue("email"))
+	if err != nil {
+		redirectFlash(w, r, "/login", err.Error(), true)
+		return
+	}
+	s.setRememberEmailCookie(w, email)
+	token, _, err := s.mgr.Store().CreateLoginToken(r.Context(), email)
+	if err != nil {
+		redirectFlash(w, r, "/login", err.Error(), true)
+		return
+	}
+	base := strings.TrimRight(s.publicURL, "/")
+	link := base + "/login/verify?token=" + url.QueryEscape(token)
+	if err := s.mailer.SendMagicLink(email, link); err != nil {
+		s.logger.Warn("magic link email failed", "email", email, "error", err)
+		redirectFlash(w, r, "/login", "could not send login email: "+err.Error(), true)
+		return
+	}
+	redirectFlash(w, r, "/login", "If that address can receive mail, a login link has been sent. Check your inbox.", false)
+}
+
+func (s *Server) handleLoginVerify(w http.ResponseWriter, r *http.Request) {
+	token := strings.TrimSpace(r.URL.Query().Get("token"))
+	email, err := s.mgr.Store().ConsumeLoginToken(r.Context(), token)
+	if err != nil {
+		redirectFlash(w, r, "/login", err.Error(), true)
+		return
+	}
+	sessionID, expires, err := s.mgr.Store().CreateSession(r.Context(), email)
+	if err != nil {
+		redirectFlash(w, r, "/login", err.Error(), true)
+		return
+	}
+	s.setRememberEmailCookie(w, email)
+	s.setSessionCookie(w, sessionID, expires)
+	s.logger.Info("user logged in", "email", email)
+	redirectFlash(w, r, "/", "Signed in as "+email, false)
+}
+
+func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	if c, err := r.Cookie(sessionCookieName); err == nil && c.Value != "" {
+		_ = s.mgr.Store().DeleteSession(r.Context(), c.Value)
+	}
+	s.clearSessionCookie(w)
+	redirectFlash(w, r, "/login", "Signed out", false)
+}

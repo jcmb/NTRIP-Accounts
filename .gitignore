@@ -1,0 +1,13 @@
+dist/
+data/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+bin/
+.DS_Store
+/secrets/*
+!/secrets/mailgun_api_key.example
+.env
+.env.*
+!.env.example
