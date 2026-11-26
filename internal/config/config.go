@@ -13,7 +13,7 @@ const (
 	DefaultUserAgent    = "NTRIP-JCMBsoft-3rd-Party"
 	DefaultDBPath       = "data/ntrip-accounts.db"
 	DefaultDialTimeout  = 10 * time.Second
-	DefaultPublicURL    = "http://127.0.0.1:3000"
+	DefaultPublicURL    = "https://3rdparty.trimbletools.com"
 	ConfigPort          = 3000 // admin / configuration HTTP port
 	FirstAccountPort    = 3001 // first auto-assigned NTRIP account port
 	CASHost             = "3rdParty.TrimbleTools.com"

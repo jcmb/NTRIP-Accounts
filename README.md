@@ -2,7 +2,7 @@
 
 NTRIP-Accounts is a per-account NTRIP proxy for **legacy clients that do not send a username and password**. It sits in front of Trimble IBSS (`share.ibss.trimble.com:2101`) and is designed to run on the same host as [NTRIP-Nearest](https://github.com/gkirk/NTRIP-Nearest).
 
-**Current version:** 1.3.8
+**Current version:** 1.4.0
 
 ## Why it exists
 
@@ -74,7 +74,7 @@ Mountpoints can be deleted individually from the admin UI.
 | Setting | Default | Notes |
 |---------|---------|-------|
 | Configuration UI | `127.0.0.1:3000` | Requires login |
-| Public URL | `http://127.0.0.1:3000` | Used in magic login links |
+| Public URL | `https://3rdparty.trimbletools.com` | Used in magic login links |
 | Account NTRIP ports | auto from `3001` | User cannot pick the port |
 | Upstream | `share.ibss.trimble.com:2101` | Shared IBSS caster |
 | User-Agent | `NTRIP-JCMBsoft-3rd-Party` | Sent on all upstream calls |
@@ -127,11 +127,10 @@ sudo useradd --system --no-create-home --shell /usr/sbin/nologin ntrip-accounts
 sudo install -m 644 scripts/ntrip-accounts.service /etc/systemd/system/
 ```
 
-3. Optional `/etc/default/ntrip-accounts` (Mailgun key and production public URL):
+3. Optional `/etc/default/ntrip-accounts` (Mailgun key; override flags via `EXTRA_OPTS` if needed):
 
 ```bash
 MAILGUN_API_KEY=key-...
-EXTRA_OPTS=--public-url https://3rdparty.example.com
 ```
 
 4. Enable and start:
@@ -146,6 +145,7 @@ sudo journalctl -u ntrip-accounts -f
 The unit (`scripts/ntrip-accounts.service`) runs `/usr/local/bin/ntrip-accounts` as user `ntrip-accounts` with:
 
 - Admin UI: `127.0.0.1:3000`
+- Public URL (login links): `https://3rdparty.trimbletools.com`
 - Database: `/var/lib/ntrip-accounts/ntrip-accounts.db`
 - Account NTRIP ports: auto from `3001` on `0.0.0.0`
 

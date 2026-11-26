@@ -135,7 +135,8 @@ func (m *Manager) Reload(ctx context.Context) error {
 
 func (m *Manager) startLocked(ctx context.Context, account store.Account) error {
 	addr := net.JoinHostPort(m.cfg.ListenHost, fmt.Sprintf("%d", account.Port))
-	ln, err := net.Listen("tcp", addr)
+	network, listenAddr := resolveListenAddr(addr)
+	ln, err := net.Listen(network, listenAddr)
 	if err != nil {
 		return err
 	}
@@ -147,7 +148,8 @@ func (m *Manager) startLocked(ctx context.Context, account store.Account) error 
 	m.logger.Info("ntrip account listening",
 		"account", account.Name,
 		"port", account.Port,
-		"addr", addr,
+		"network", network,
+		"addr", listenAddr,
 	)
 
 	go func() {
