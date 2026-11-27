@@ -18,7 +18,7 @@ import (
 	"github.com/gkirk/NTRIP-Accounts/internal/store"
 )
 
-var version = "1.4.1"
+var version = "1.6.0"
 
 func main() {
 	cfg := config.Default()
@@ -33,8 +33,8 @@ func main() {
 		fmt.Fprintf(flag.CommandLine.Output(), "NTRIP-Accounts version %s\n\n", version)
 		fmt.Fprintf(flag.CommandLine.Output(), "Per-account NTRIP proxy for legacy clients that omit Authorization.\n")
 		fmt.Fprintf(flag.CommandLine.Output(), "Admin UI requires email magic-link login (Mailgun domain %s).\n", config.MailgunDomain)
-		fmt.Fprintf(flag.CommandLine.Output(), "Configuration UI on port %d; account NTRIP ports auto-assigned from %d.\n\n",
-			config.ConfigPort, config.FirstAccountPort)
+		fmt.Fprintf(flag.CommandLine.Output(), "Configuration UI on port %d; account NTRIP ports auto-assigned %d–%d.\n\n",
+			config.ConfigPort, config.FirstAccountPort, config.LastAccountPort)
 		fmt.Fprintf(flag.CommandLine.Output(), "Mailgun API key: set MAILGUN_API_KEY or create %s (gitignored).\n\n", config.MailgunSecretsFile)
 		fmt.Fprintf(flag.CommandLine.Output(), "Usage of %s:\n", os.Args[0])
 		flag.PrintDefaults()

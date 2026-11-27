@@ -71,10 +71,11 @@ var pageTmpl = template.Must(template.New("admin").Parse(`<!DOCTYPE html>
 <style>` + sharedCSS + `</style>
 </head>
 <body>
-<p class="nav">Signed in as <code>{{.Email}}</code> · <a href="/logout">Sign out</a></p>
+<p class="nav">Signed in as <code>{{.Email}}</code>{{if .IsConsoleAdmin}} · <a href="/console">Admin console</a>{{end}} · <a href="/logout">Sign out</a></p>
 <h1>Your accounts</h1>
-<p class="meta">v{{.Version}} · upstream {{.Upstream}}</p>
+<p class="meta">v{{.Version}} · upstream {{.Upstream}} · ports {{.FirstPort}}–{{.LastPort}}</p>
 {{if .Flash}}<p class="flash {{if .FlashErr}}err{{end}}">{{.Flash}}</p>{{end}}
+{{if .PortPoolExhausted}}<p class="warning"><strong>Warning:</strong> All NTRIP account ports in {{.FirstPort}}–{{.LastPort}} are in use ({{.PortsUsed}}/{{.PortsCapacity}}). Delete an account before creating another.</p>{{end}}
 
 <h2>Accounts</h2>
 {{if .Accounts}}
@@ -110,9 +111,9 @@ var pageTmpl = template.Must(template.New("admin").Parse(`<!DOCTYPE html>
 <form class="block" method="post" action="/account/create">
 <h2 style="margin-top:0">Create account</h2>
 <label>Name</label>
-<input type="text" name="name" required placeholder="Customer A">
-<p class="muted">NTRIP listen port is assigned automatically (next free port from {{.FirstPort}}). You become the first user of the account.</p>
-<button type="submit">Create</button>
+<input type="text" name="name" required placeholder="Customer A" {{if .PortPoolExhausted}}disabled{{end}}>
+<p class="muted">NTRIP listen port is assigned automatically (next free port in {{.FirstPort}}–{{.LastPort}}). You become the first user of the account. Ports used: {{.PortsUsed}}/{{.PortsCapacity}}.</p>
+<button type="submit" {{if .PortPoolExhausted}}disabled{{end}}>Create</button>
 </form>
 </body>
 </html>`))
@@ -125,7 +126,7 @@ var accountTmpl = template.Must(template.New("account").Parse(`<!DOCTYPE html>
 <style>` + sharedCSS + `</style>
 </head>
 <body>
-<p class="nav"><a href="/">&larr; Your accounts</a> · Signed in as <code>{{.Email}}</code> · <a href="/logout">Sign out</a></p>
+<p class="nav"><a href="/">&larr; Your accounts</a>{{if .IsConsoleAdmin}} · <a href="/console">Admin console</a>{{end}} · Signed in as <code>{{.Email}}</code> · <a href="/logout">Sign out</a></p>
 <h1>{{.Account.Name}}</h1>
 <p class="meta">Listen <code>{{.ListenHost}}:{{.Account.Port}}</code></p>
 {{if .Flash}}<p class="flash {{if .FlashErr}}err{{end}}">{{.Flash}}</p>{{end}}
@@ -137,6 +138,19 @@ var accountTmpl = template.Must(template.New("account").Parse(`<!DOCTYPE html>
 <label>Name</label>
 <input type="text" name="name" value="{{.Account.Name}}" required>
 <p class="muted">Listen port <code>{{.Account.Port}}</code> is assigned automatically and cannot be changed.</p>
+<label class="inline"><input type="checkbox" name="single_password" value="1" {{if .Account.SinglePassword}}checked{{end}} id="single-password"> Use single 3rd-party password</label>
+<p class="muted">When enabled, clients authenticate with one shared username/password. Matching requests use each mountpoint’s stored IBSS credentials. Wrong credentials return 401. Unknown or down mountpoints are forwarded to IBSS.</p>
+<label>3rd-party username</label>
+<input type="text" name="account_username" value="{{.Account.Username}}" autocomplete="off">
+<label>3rd-party password</label>
+<div class="pw-row">
+<input type="password" id="account-password" name="account_password" value="{{.Account.Password}}" autocomplete="off">
+<label class="inline"><input type="checkbox" id="show-account-password" onclick="toggleAccountPassword()"> Show password</label>
+</div>
+<label class="inline"><input type="checkbox" name="online_only" value="1" {{if .Account.OnlineOnly}}checked{{end}}> Online only</label>
+<p class="muted">When checked, the local sourcetable lists only online bases. Mountpoints need saved usernames (and passwords for health checks).</p>
+{{if .WarnMissingStreamCreds}}<p class="warning">Single 3rd-party password works best when every mountpoint has a saved IBSS username and password. Some streams are missing credentials.</p>{{end}}
+{{if .WarnOnlineOnlyCreds}}<p class="warning">Online only requires saved usernames on mountpoints. Some streams have no saved username.</p>{{end}}
 <button type="submit">Save</button>
 </form>
 
@@ -218,6 +232,13 @@ var accountTmpl = template.Must(template.New("account").Parse(`<!DOCTYPE html>
 {{else}}
 <p class="muted">No mountpoints stored. Add a stream from IBSS above.</p>
 {{end}}
+
+<form class="block" method="post" action="/account/delete" onsubmit="return confirm('Delete account {{.Account.Name}}? This cannot be undone.');">
+<input type="hidden" name="id" value="{{.Account.ID}}">
+<h2 style="margin-top:0">Delete account</h2>
+<p class="muted">Removes this account, its mountpoints, and memberships. The listen port is freed for reuse.</p>
+<button type="submit">Delete account</button>
+</form>
 <script>
 function togglePassword() {
   var input = document.getElementById('import-password');
@@ -225,7 +246,66 @@ function togglePassword() {
   if (!input || !show) return;
   input.type = show.checked ? 'text' : 'password';
 }
+function toggleAccountPassword() {
+  var input = document.getElementById('account-password');
+  var show = document.getElementById('show-account-password');
+  if (!input || !show) return;
+  input.type = show.checked ? 'text' : 'password';
+}
 </script>
+</body>
+</html>`))
+
+var consoleTmpl = template.Must(template.New("console").Parse(`<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Admin console — NTRIP-Accounts</title>
+<style>` + sharedCSS + `</style>
+</head>
+<body>
+<p class="nav"><a href="/">&larr; Your accounts</a> · Signed in as <code>{{.Email}}</code> · <a href="/logout">Sign out</a></p>
+<h1>Admin console</h1>
+<p class="meta">v{{.Version}} · all accounts · ports {{.FirstPort}}–{{.LastPort}} ({{.PortsUsed}}/{{.PortsCapacity}} used)</p>
+{{if .Flash}}<p class="flash {{if .FlashErr}}err{{end}}">{{.Flash}}</p>{{end}}
+{{if .PortPoolExhausted}}<p class="warning"><strong>Warning:</strong> Port pool {{.FirstPort}}–{{.LastPort}} is fully used. Delete an account to free a port.</p>{{end}}
+
+{{if .Accounts}}
+<table>
+<thead>
+<tr>
+<th>Name</th>
+<th>Port</th>
+<th>Bases loaded</th>
+<th>Active</th>
+<th>Last access</th>
+<th>Primary email</th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+{{range .Accounts}}
+<tr>
+<td><a href="/account?id={{.ID}}">{{.Name}}</a></td>
+<td><code>{{.Port}}</code></td>
+<td>{{.BasesLoaded}}</td>
+<td>{{.BasesActive}}</td>
+<td>{{if .LastAccess}}{{.LastAccess}}{{else}}—{{end}}</td>
+<td>{{if .PrimaryEmail}}{{.PrimaryEmail}}{{else}}—{{end}}</td>
+<td>
+<form class="inline" method="post" action="/account/delete" onsubmit="return confirm('Delete account {{.Name}}?');">
+<input type="hidden" name="id" value="{{.ID}}">
+<input type="hidden" name="return" value="/console">
+<button type="submit">Delete</button>
+</form>
+</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+{{else}}
+<p class="muted">No accounts on this server.</p>
+{{end}}
 </body>
 </html>`))
 
@@ -282,6 +362,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/logout", s.handleLogout)
 
 	mux.HandleFunc("/", s.withAuth(s.handleIndex))
+	mux.HandleFunc("/console", s.withAuth(s.handleConsole))
 	mux.HandleFunc("/account", s.withAuth(s.handleAccount))
 	mux.HandleFunc("/account/create", s.withAuth(s.handleCreate))
 	mux.HandleFunc("/account/update", s.withAuth(s.handleUpdate))
@@ -310,14 +391,42 @@ type accountRow struct {
 }
 
 type indexData struct {
-	Email      string
-	Version    string
-	Upstream   string
-	Accounts   []accountRow
-	Flash      string
-	FlashErr   bool
-	FirstPort  int
-	ConfigPort int
+	Email             string
+	Version           string
+	Upstream          string
+	Accounts          []accountRow
+	Flash             string
+	FlashErr          bool
+	FirstPort         int
+	LastPort          int
+	ConfigPort        int
+	PortsUsed         int
+	PortsCapacity     int
+	PortPoolExhausted bool
+	IsConsoleAdmin    bool
+}
+
+type consoleAccountRow struct {
+	ID           int64
+	Name         string
+	Port         int
+	BasesLoaded  int
+	BasesActive  int
+	LastAccess   string
+	PrimaryEmail string
+}
+
+type consoleData struct {
+	Email             string
+	Version           string
+	Accounts          []consoleAccountRow
+	Flash             string
+	FlashErr          bool
+	FirstPort         int
+	LastPort          int
+	PortsUsed         int
+	PortsCapacity     int
+	PortPoolExhausted bool
 }
 
 type mountpointRow struct {
@@ -337,19 +446,22 @@ type memberRow struct {
 }
 
 type accountData struct {
-	Email            string
-	Version          string
-	ListenHost       string
-	Account          store.Account
-	Mountpoints      []mountpointRow
-	Members          []memberRow
-	CanRemoveMembers bool
-	HasCMRx          bool
-	Flash            string
-	FlashErr         bool
-	ImportUsername   string
-	ImportPassword   string
-	ImportSave       bool
+	Email                  string
+	Version                string
+	ListenHost             string
+	Account                store.Account
+	Mountpoints            []mountpointRow
+	Members                []memberRow
+	CanRemoveMembers       bool
+	HasCMRx                bool
+	WarnMissingStreamCreds bool
+	WarnOnlineOnlyCreds    bool
+	IsConsoleAdmin         bool
+	Flash                  string
+	FlashErr               bool
+	ImportUsername         string
+	ImportPassword         string
+	ImportSave             bool
 }
 
 type importForm struct {
@@ -409,16 +521,83 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 			DownCount:  down,
 		})
 	}
+	used, capacity, exhausted, _ := s.mgr.Store().PortPoolStats(ctx, config.FirstAccountPort, config.LastAccountPort, config.ConfigPort)
 	flash, flashErr := takeFlash(w, r)
 	_ = pageTmpl.Execute(w, indexData{
-		Email:      email,
-		Version:    s.version,
-		Upstream:   s.upstream,
-		Accounts:   rows,
-		Flash:      flash,
-		FlashErr:   flashErr,
-		FirstPort:  config.FirstAccountPort,
-		ConfigPort: config.ConfigPort,
+		Email:             email,
+		Version:           s.version,
+		Upstream:          s.upstream,
+		Accounts:          rows,
+		Flash:             flash,
+		FlashErr:          flashErr,
+		FirstPort:         config.FirstAccountPort,
+		LastPort:          config.LastAccountPort,
+		ConfigPort:        config.ConfigPort,
+		PortsUsed:         used,
+		PortsCapacity:     capacity,
+		PortPoolExhausted: exhausted,
+		IsConsoleAdmin:    isConsoleAdmin(email),
+	})
+}
+
+func isConsoleAdmin(email string) bool {
+	normalized, err := store.NormalizeEmail(email)
+	if err != nil {
+		return false
+	}
+	admin, _ := store.NormalizeEmail(config.ConsoleAdminEmail)
+	return normalized == admin
+}
+
+func (s *Server) requireConsoleAdmin(w http.ResponseWriter, r *http.Request) (email string, ok bool) {
+	email = emailFromContext(r.Context())
+	if !isConsoleAdmin(email) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return email, false
+	}
+	return email, true
+}
+
+func (s *Server) handleConsole(w http.ResponseWriter, r *http.Request) {
+	email, ok := s.requireConsoleAdmin(w, r)
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	summaries, err := s.mgr.Store().ListAccountSummaries(ctx)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	rows := make([]consoleAccountRow, 0, len(summaries))
+	for _, sum := range summaries {
+		lastAccess := ""
+		if sum.HasLastAccess {
+			lastAccess = sum.LastAccessAt.Local().Format("2006-01-02 15:04:05")
+		}
+		rows = append(rows, consoleAccountRow{
+			ID:           sum.ID,
+			Name:         sum.Name,
+			Port:         sum.Port,
+			BasesLoaded:  sum.BasesLoaded,
+			BasesActive:  sum.BasesActive,
+			LastAccess:   lastAccess,
+			PrimaryEmail: sum.PrimaryEmail,
+		})
+	}
+	used, capacity, exhausted, _ := s.mgr.Store().PortPoolStats(ctx, config.FirstAccountPort, config.LastAccountPort, config.ConfigPort)
+	flash, flashErr := takeFlash(w, r)
+	_ = consoleTmpl.Execute(w, consoleData{
+		Email:             email,
+		Version:           s.version,
+		Accounts:          rows,
+		Flash:             flash,
+		FlashErr:          flashErr,
+		FirstPort:         config.FirstAccountPort,
+		LastPort:          config.LastAccountPort,
+		PortsUsed:         used,
+		PortsCapacity:     capacity,
+		PortPoolExhausted: exhausted,
 	})
 }
 
@@ -450,11 +629,19 @@ func (s *Server) renderAccount(w http.ResponseWriter, r *http.Request, id int64,
 	}
 	rows := make([]mountpointRow, 0, len(mps))
 	hasCMRx := false
+	missingStreamCreds := false
+	missingUsername := false
 	for _, m := range mps {
 		format := strFormat(m.STRLine)
 		cmrx := isCMRxFormat(format)
 		if cmrx {
 			hasCMRx = true
+		}
+		if m.Username == "" || m.Password == "" {
+			missingStreamCreds = true
+		}
+		if m.Username == "" {
+			missingUsername = true
 		}
 		lastChecked := ""
 		if m.HasLastCheck {
@@ -478,19 +665,22 @@ func (s *Server) renderAccount(w http.ResponseWriter, r *http.Request, id int64,
 		memberRows = append(memberRows, memberRow{Email: m})
 	}
 	_ = accountTmpl.Execute(w, accountData{
-		Email:            email,
-		Version:          s.version,
-		ListenHost:       s.listenHost,
-		Account:          acct,
-		Mountpoints:      rows,
-		Members:          memberRows,
-		CanRemoveMembers: len(members) > 1,
-		HasCMRx:          hasCMRx,
-		Flash:            flash,
-		FlashErr:         flashErr,
-		ImportUsername:   form.Username,
-		ImportPassword:   form.Password,
-		ImportSave:       form.Save,
+		Email:                  email,
+		Version:                s.version,
+		ListenHost:             s.listenHost,
+		Account:                acct,
+		Mountpoints:            rows,
+		Members:                memberRows,
+		CanRemoveMembers:       len(members) > 1,
+		HasCMRx:                hasCMRx,
+		WarnMissingStreamCreds: acct.SinglePassword && len(mps) > 0 && missingStreamCreds,
+		WarnOnlineOnlyCreds:    acct.OnlineOnly && len(mps) > 0 && missingUsername,
+		IsConsoleAdmin:         isConsoleAdmin(email),
+		Flash:                  flash,
+		FlashErr:               flashErr,
+		ImportUsername:         form.Username,
+		ImportPassword:         form.Password,
+		ImportSave:             form.Save,
 	})
 }
 
@@ -501,7 +691,7 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	email := emailFromContext(r.Context())
 	name := strings.TrimSpace(r.FormValue("name"))
-	acct, err := s.mgr.Store().CreateAccountWithOwner(r.Context(), name, email, config.FirstAccountPort, config.ConfigPort)
+	acct, err := s.mgr.Store().CreateAccountWithOwner(r.Context(), name, email, config.FirstAccountPort, config.LastAccountPort, config.ConfigPort)
 	if err != nil {
 		redirectFlash(w, r, "/", err.Error(), true)
 		return
@@ -524,7 +714,11 @@ func (s *Server) handleUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := strings.TrimSpace(r.FormValue("name"))
-	if err := s.mgr.Store().UpdateAccountName(r.Context(), id, name); err != nil {
+	singlePassword := r.FormValue("single_password") == "1"
+	onlineOnly := r.FormValue("online_only") == "1"
+	username := strings.TrimSpace(r.FormValue("account_username"))
+	password := r.FormValue("account_password")
+	if err := s.mgr.Store().UpdateAccountSettings(r.Context(), id, name, singlePassword, onlineOnly, username, password); err != nil {
 		redirectFlash(w, r, fmt.Sprintf("/account?id=%d", id), err.Error(), true)
 		return
 	}
@@ -537,16 +731,26 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, _ := strconv.ParseInt(r.FormValue("id"), 10, 64)
-	if _, ok := s.requireAccountMember(w, r, id); !ok {
+	email := emailFromContext(r.Context())
+	ret := strings.TrimSpace(r.FormValue("return"))
+	if ret != "/console" {
+		ret = "/"
+	}
+	if ret == "/console" {
+		if !isConsoleAdmin(email) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+	} else if _, ok := s.requireAccountMember(w, r, id); !ok {
 		return
 	}
 	ctx := r.Context()
 	if err := s.mgr.Store().DeleteAccount(ctx, id); err != nil {
-		redirectFlash(w, r, "/", err.Error(), true)
+		redirectFlash(w, r, ret, err.Error(), true)
 		return
 	}
 	_ = s.mgr.Reload(ctx)
-	redirectFlash(w, r, "/", "Account deleted", false)
+	redirectFlash(w, r, ret, "Account deleted", false)
 }
 
 func (s *Server) handleImport(w http.ResponseWriter, r *http.Request) {

@@ -16,6 +16,7 @@ const (
 	DefaultPublicURL    = "https://3rdparty.trimbletools.com"
 	ConfigPort          = 3000 // admin / configuration HTTP port
 	FirstAccountPort    = 3001 // first auto-assigned NTRIP account port
+	LastAccountPort     = 9999 // firewall allows 3001–9999 only
 	CASHost             = "3rdParty.TrimbleTools.com"
 	CASOperator         = "JCMBsoft"
 	CASCountry          = "NZL"
@@ -24,6 +25,9 @@ const (
 
 	// BootstrapEmail is always granted membership on orphan accounts at startup.
 	BootstrapEmail = "Geoffrey_Kirk@Trimble.com"
+
+	// ConsoleAdminEmail may open the system admin console (/console).
+	ConsoleAdminEmail = "geoffrey_kirk@trimble.com"
 
 	MailgunDomain       = "login.trimbletools.com"
 	MailgunFrom         = "NTRIP-Accounts <noreply@login.trimbletools.com>"

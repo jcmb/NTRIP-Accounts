@@ -39,7 +39,7 @@ func TestMagicLinkAndMembers(t *testing.T) {
 		t.Fatalf("session %q err=%v", got, err)
 	}
 
-	acct, err := st.CreateAccountWithOwner(ctx, "Acme", email, 3001, 3000)
+	acct, err := st.CreateAccountWithOwner(ctx, "Acme", email, 3001, 9999, 3000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func TestBootstrapOrphans(t *testing.T) {
 	defer st.Close()
 	ctx := context.Background()
 
-	acct, err := st.CreateAccount(ctx, "orphan", 3001, 3000)
+	acct, err := st.CreateAccount(ctx, "orphan", 3001, 9999, 3000)
 	if err != nil {
 		t.Fatal(err)
 	}

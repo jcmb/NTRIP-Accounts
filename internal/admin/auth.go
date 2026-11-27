@@ -72,6 +72,9 @@ func (s *Server) requireAccountMember(w http.ResponseWriter, r *http.Request, ac
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return "", false
 	}
+	if isConsoleAdmin(email) {
+		return email, true
+	}
 	member, err := s.mgr.Store().IsAccountMember(r.Context(), accountID, email)
 	if err != nil || !member {
 		http.Error(w, "forbidden", http.StatusForbidden)

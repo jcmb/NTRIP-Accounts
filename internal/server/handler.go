@@ -67,6 +67,9 @@ func (h *Handler) ServeConn(rootCtx context.Context, conn net.Conn) {
 		"user", req.Username,
 		"ntrip_v1", req.IsV1,
 	)
+	if err := h.store.TouchAccountAccess(rootCtx, h.account.ID, time.Now().UTC()); err != nil {
+		h.logger.Debug("touch account access failed", "account_id", h.account.ID, "error", err)
+	}
 
 	if req.Method != "GET" {
 		ntripproto.WriteError(conn, 501, "Not Implemented", req.IsV1)
@@ -78,12 +81,31 @@ func (h *Handler) ServeConn(rootCtx context.Context, conn net.Conn) {
 		return
 	}
 
-	// Mountpoint stream: always forward to IBSS. With Auth, pass headers through.
-	// Without Auth, forward without injecting credentials (caster returns the error).
-	h.runPassthrough(rootCtx, conn, reader, req, remote)
+	h.handleStream(rootCtx, conn, reader, req, remote)
 }
 
 func (h *Handler) handleSourcetable(ctx context.Context, conn net.Conn, req ntripproto.Request, remote string) {
+	acct, err := h.store.GetAccount(ctx, h.account.ID)
+	if err != nil {
+		h.logger.Warn("account load failed", "account_id", h.account.ID, "error", err)
+		ntripproto.WriteError(conn, 500, "Account error", req.IsV1)
+		return
+	}
+	h.account = acct
+
+	if acct.SinglePasswordConfigured() {
+		switch accountAuthStatus(acct, req) {
+		case authWrong:
+			h.logger.Info("sourcetable rejected: invalid 3rd-party password",
+				"account", acct.Name, "remote", remote, "user", req.Username)
+			ntripproto.WriteError(conn, 401, "invalid username/password", req.IsV1)
+			return
+		case authNone, authMatch:
+			h.serveLocalSourcetable(ctx, conn, acct, req, remote)
+			return
+		}
+	}
+
 	if req.HasAuth {
 		// Authenticated sourcetable: pass through to IBSS unchanged (aside from User-Agent).
 		cred := upstream.Credentials{Username: req.Username, Password: req.Password}
@@ -105,17 +127,31 @@ func (h *Handler) handleSourcetable(ctx context.Context, conn net.Conn, req ntri
 	}
 
 	// Legacy clients: no Authorization — build sourcetable from the account database.
-	acct, err := h.store.GetAccount(ctx, h.account.ID)
-	if err != nil {
-		h.logger.Warn("account load failed", "account_id", h.account.ID, "error", err)
-		ntripproto.WriteError(conn, 500, "Account error", req.IsV1)
-		return
-	}
-	h.account = acct
+	h.serveLocalSourcetable(ctx, conn, acct, req, remote)
+}
 
+func (h *Handler) serveLocalSourcetable(ctx context.Context, conn net.Conn, acct store.Account, req ntripproto.Request, remote string) {
 	h.refreshMountpointCredentials(ctx, acct)
 
-	mps, err := h.store.ListUpMountpoints(ctx, acct.ID)
+	var mps []store.Mountpoint
+	var err error
+	if acct.SinglePasswordConfigured() && !acct.OnlineOnly {
+		// All known bases for this account (including down / unmonitored).
+		mps, err = h.store.ListMountpoints(ctx, acct.ID)
+	} else if acct.OnlineOnly {
+		mps, err = h.store.ListUpMountpoints(ctx, acct.ID)
+		if err == nil {
+			filtered := mps[:0]
+			for _, m := range mps {
+				if m.Username != "" {
+					filtered = append(filtered, m)
+				}
+			}
+			mps = filtered
+		}
+	} else {
+		mps, err = h.store.ListUpMountpoints(ctx, acct.ID)
+	}
 	if err != nil {
 		h.logger.Warn("mountpoint list failed", "account", acct.Name, "error", err)
 		ntripproto.WriteError(conn, 500, "Database error", req.IsV1)
@@ -127,12 +163,90 @@ func (h *Handler) handleSourcetable(ctx context.Context, conn net.Conn, req ntri
 		"account", acct.Name,
 		"remote", remote,
 		"port", acct.Port,
+		"online_only", acct.OnlineOnly,
 		"mountpoints", len(mps),
 		"bytes", len(body),
 	)
 	if err := ntripproto.WriteSourcetableResponse(conn, body, req.IsV1); err != nil {
 		h.logger.Warn("sourcetable write error", "remote", remote, "error", err)
 	}
+}
+
+type accountAuthKind int
+
+const (
+	authNone accountAuthKind = iota
+	authMatch
+	authWrong
+)
+
+func accountAuthStatus(acct store.Account, req ntripproto.Request) accountAuthKind {
+	if !req.HasAuth {
+		return authNone
+	}
+	if req.Username == acct.Username && req.Password == acct.Password {
+		return authMatch
+	}
+	return authWrong
+}
+
+func (h *Handler) handleStream(ctx context.Context, conn net.Conn, reader *bufio.Reader, req ntripproto.Request, remote string) {
+	acct, err := h.store.GetAccount(ctx, h.account.ID)
+	if err != nil {
+		h.logger.Warn("account load failed", "account_id", h.account.ID, "error", err)
+		ntripproto.WriteError(conn, 500, "Account error", req.IsV1)
+		return
+	}
+	h.account = acct
+
+	if acct.SinglePasswordConfigured() {
+		switch accountAuthStatus(acct, req) {
+		case authWrong:
+			h.logger.Info("stream rejected: invalid 3rd-party password",
+				"account", acct.Name, "remote", remote, "user", req.Username, "mountpoint", req.Mountpoint)
+			ntripproto.WriteError(conn, 401, "invalid username/password", req.IsV1)
+			return
+		case authMatch:
+			mp, mpErr := h.store.GetMountpointByName(ctx, acct.ID, req.Mountpoint)
+			if mpErr == nil && mp.Up && mp.Password != "" {
+				cred := upstream.Credentials{Username: mp.Username, Password: mp.Password}
+				h.logger.Info("stream injecting mountpoint IBSS credentials",
+					"account", acct.Name,
+					"remote", remote,
+					"mountpoint", mp.Mountpoint,
+					"ibss_user", mp.Username,
+				)
+				h.runUpstreamStream(ctx, conn, reader, req, remote, cred, stripAuthorization(req.Headers))
+				return
+			}
+			h.logger.Info("stream match but passthrough (unknown, down, or no saved creds)",
+				"account", acct.Name,
+				"remote", remote,
+				"mountpoint", req.Mountpoint,
+				"known", mpErr == nil,
+				"up", mpErr == nil && mp.Up,
+				"has_saved_password", mpErr == nil && mp.Password != "",
+			)
+			// Fall through to passthrough with client auth.
+		}
+	}
+
+	// Mountpoint stream: forward to IBSS. Client Authorization passed through when present.
+	h.runPassthrough(ctx, conn, reader, req, remote)
+}
+
+func stripAuthorization(headers map[string][]string) map[string][]string {
+	if headers == nil {
+		return nil
+	}
+	out := make(map[string][]string, len(headers))
+	for k, v := range headers {
+		if strings.EqualFold(k, "Authorization") {
+			continue
+		}
+		out[k] = v
+	}
+	return out
 }
 
 // refreshMountpointCredentials probes IBSS in parallel per unique saved credential set.
@@ -198,23 +312,28 @@ func (h *Handler) refreshMountpointCredentials(ctx context.Context, acct store.A
 }
 
 func (h *Handler) runPassthrough(ctx context.Context, conn net.Conn, reader *bufio.Reader, req ntripproto.Request, remote string) {
+	h.runUpstreamStream(ctx, conn, reader, req, remote, upstream.Credentials{}, req.Headers)
+}
+
+func (h *Handler) runUpstreamStream(ctx context.Context, conn net.Conn, reader *bufio.Reader, req ntripproto.Request, remote string, cred upstream.Credentials, headers map[string][]string) {
 	path := req.Path
 	if !strings.HasPrefix(path, "/") {
 		path = "/" + path
 	}
 
-	h.logger.Info("passthrough upstream connect",
+	h.logger.Info("upstream stream connect",
 		"account", h.account.Name,
 		"remote", remote,
 		"has_auth", req.HasAuth,
 		"user", req.Username,
+		"inject_user", cred.Username,
 		"upstream", h.upstream.BaseURL,
 		"upstream_path", path,
 	)
 
-	stream, er, err := h.upstream.ConnectPassthrough(ctx, path, req.Headers)
+	stream, er, err := h.upstream.Connect(ctx, path, cred, headers, nil)
 	if err != nil {
-		h.logger.Warn("passthrough dial failed",
+		h.logger.Warn("upstream dial failed",
 			"account", h.account.Name,
 			"remote", remote,
 			"upstream", h.upstream.BaseURL,
@@ -224,7 +343,7 @@ func (h *Handler) runPassthrough(ctx context.Context, conn net.Conn, reader *buf
 		return
 	}
 	if er != nil {
-		h.logger.Info("passthrough upstream error forwarded",
+		h.logger.Info("upstream error forwarded",
 			"account", h.account.Name,
 			"remote", remote,
 			"upstream", h.upstream.BaseURL,
@@ -263,7 +382,7 @@ func (h *Handler) runPassthrough(ctx context.Context, conn net.Conn, reader *buf
 	case <-ctx.Done():
 	case err := <-done:
 		if err != nil && !isClosed(err) {
-			h.logger.Debug("passthrough stream ended", "error", err)
+			h.logger.Debug("upstream stream ended", "error", err)
 		}
 	}
 }

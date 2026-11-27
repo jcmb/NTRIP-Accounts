@@ -153,6 +153,18 @@ SELECT COUNT(1) FROM account_members WHERE account_id = ? AND email = ?`, accoun
 	return n > 0, err
 }
 
+// PrimaryAccountEmail returns the earliest member (by created_at) for the account.
+func (s *Store) PrimaryAccountEmail(ctx context.Context, accountID int64) (string, error) {
+	var email string
+	err := s.db.QueryRowContext(ctx, `
+SELECT email FROM account_members WHERE account_id = ?
+ORDER BY created_at ASC, email COLLATE NOCASE ASC LIMIT 1`, accountID).Scan(&email)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	return email, err
+}
+
 func (s *Store) ListAccountMembers(ctx context.Context, accountID int64) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `
 SELECT email FROM account_members WHERE account_id = ? ORDER BY email COLLATE NOCASE`, accountID)
@@ -229,7 +241,7 @@ func (s *Store) ListAccountsForEmail(ctx context.Context, email string) ([]Accou
 		return nil, err
 	}
 	rows, err := s.db.QueryContext(ctx, `
-SELECT a.id, a.name, a.port, a.updated_at
+SELECT a.id, a.name, a.port, a.updated_at, a.last_access_at, a.single_password, a.online_only, a.username, a.password
 FROM accounts a
 INNER JOIN account_members m ON m.account_id = a.id
 WHERE m.email = ?
@@ -250,7 +262,7 @@ ORDER BY a.port`, email)
 }
 
 // CreateAccountWithOwner creates an account and adds ownerEmail as the first member.
-func (s *Store) CreateAccountWithOwner(ctx context.Context, name, ownerEmail string, firstPort, reservedPort int) (Account, error) {
+func (s *Store) CreateAccountWithOwner(ctx context.Context, name, ownerEmail string, firstPort, lastPort, reservedPort int) (Account, error) {
 	ownerEmail, err := NormalizeEmail(ownerEmail)
 	if err != nil {
 		return Account{}, err
@@ -259,7 +271,7 @@ func (s *Store) CreateAccountWithOwner(ctx context.Context, name, ownerEmail str
 	if name == "" {
 		return Account{}, fmt.Errorf("account name required")
 	}
-	port, err := s.NextAccountPort(ctx, firstPort, reservedPort)
+	port, err := s.NextAccountPort(ctx, firstPort, lastPort, reservedPort)
 	if err != nil {
 		return Account{}, err
 	}
