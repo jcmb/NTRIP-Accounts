@@ -184,7 +184,7 @@ func accountAuthStatus(acct store.Account, req ntripproto.Request) accountAuthKi
 	if !req.HasAuth {
 		return authNone
 	}
-	if req.Username == acct.Username && req.Password == acct.Password {
+	if req.Username == acct.ThirdPartyUsername() && req.Password == acct.Password {
 		return authMatch
 	}
 	return authWrong

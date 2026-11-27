@@ -269,7 +269,7 @@ func (s *Store) CreateAccountWithOwner(ctx context.Context, name, ownerEmail str
 	}
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return Account{}, fmt.Errorf("account name required")
+		return Account{}, fmt.Errorf("org name required")
 	}
 	port, err := s.NextAccountPort(ctx, firstPort, lastPort, reservedPort)
 	if err != nil {
@@ -283,8 +283,11 @@ func (s *Store) CreateAccountWithOwner(ctx context.Context, name, ownerEmail str
 
 	now := time.Now().UTC().Format(time.RFC3339)
 	res, err := tx.ExecContext(ctx, `
-INSERT INTO accounts (name, port, updated_at) VALUES (?, ?, ?)`, name, port, now)
+INSERT INTO accounts (name, port, updated_at, username) VALUES (?, ?, ?, ?)`, name, port, now, name)
 	if err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "unique") {
+			return Account{}, fmt.Errorf("org name already in use")
+		}
 		return Account{}, err
 	}
 	id, _ := res.LastInsertId()

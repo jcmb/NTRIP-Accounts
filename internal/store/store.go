@@ -22,7 +22,7 @@ type Account struct {
 	HasLastAccess  bool
 	SinglePassword bool   // use one 3rd-party username/password for clients
 	OnlineOnly     bool   // local sourcetable lists only online monitored bases
-	Username       string // 3rd-party username when SinglePassword is set
+	Username       string // legacy column; kept in sync with Name
 	Password       string // 3rd-party password when SinglePassword is set
 }
 
@@ -34,10 +34,15 @@ type AccountSummary struct {
 	PrimaryEmail string // earliest account member
 }
 
+// ThirdPartyUsername is the NTRIP username clients must use in single-password mode (org name).
+func (a Account) ThirdPartyUsername() string {
+	return a.Name
+}
+
 // SinglePasswordConfigured reports whether single-password mode is on and
-// account credentials are stored (required for the auth gate).
+// the account password is stored (required for the auth gate).
 func (a Account) SinglePasswordConfigured() bool {
-	return a.SinglePassword && a.Username != "" && a.Password != ""
+	return a.SinglePassword && a.Name != "" && a.Password != ""
 }
 
 // Mountpoint is a stored STR entry with per-stream credentials.
@@ -281,7 +286,7 @@ func (s *Store) NextAccountPort(ctx context.Context, firstPort, lastPort, reserv
 func (s *Store) CreateAccount(ctx context.Context, name string, firstPort, lastPort, reservedPort int) (Account, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return Account{}, fmt.Errorf("account name required")
+		return Account{}, fmt.Errorf("org name required")
 	}
 	port, err := s.NextAccountPort(ctx, firstPort, lastPort, reservedPort)
 	if err != nil {
@@ -289,8 +294,11 @@ func (s *Store) CreateAccount(ctx context.Context, name string, firstPort, lastP
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	res, err := s.db.ExecContext(ctx, `
-INSERT INTO accounts (name, port, updated_at) VALUES (?, ?, ?)`, name, port, now)
+INSERT INTO accounts (name, port, updated_at, username) VALUES (?, ?, ?, ?)`, name, port, now, name)
 	if err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "unique") {
+			return Account{}, fmt.Errorf("org name already in use")
+		}
 		return Account{}, err
 	}
 	id, _ := res.LastInsertId()
@@ -300,20 +308,26 @@ INSERT INTO accounts (name, port, updated_at) VALUES (?, ?, ?)`, name, port, now
 func (s *Store) UpdateAccountName(ctx context.Context, id int64, name string) error {
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return fmt.Errorf("account name required")
+		return fmt.Errorf("org name required")
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
-	_, err := s.db.ExecContext(ctx, `UPDATE accounts SET name = ?, updated_at = ? WHERE id = ?`, name, now, id)
-	return err
+	_, err := s.db.ExecContext(ctx, `UPDATE accounts SET name = ?, username = ?, updated_at = ? WHERE id = ?`, name, name, now, id)
+	if err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "unique") {
+			return fmt.Errorf("org name already in use")
+		}
+		return err
+	}
+	return nil
 }
 
-// UpdateAccountSettings updates account name and 3rd-party password options.
-func (s *Store) UpdateAccountSettings(ctx context.Context, id int64, name string, singlePassword, onlineOnly bool, username, password string) error {
+// UpdateAccountSettings updates org name and 3rd-party password options.
+// The 3rd-party username is always the org name (unique across the system).
+func (s *Store) UpdateAccountSettings(ctx context.Context, id int64, name string, singlePassword, onlineOnly bool, password string) error {
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return fmt.Errorf("account name required")
+		return fmt.Errorf("org name required")
 	}
-	username = strings.TrimSpace(username)
 	sp, oo := 0, 0
 	if singlePassword {
 		sp = 1
@@ -324,8 +338,14 @@ func (s *Store) UpdateAccountSettings(ctx context.Context, id int64, name string
 	now := time.Now().UTC().Format(time.RFC3339)
 	_, err := s.db.ExecContext(ctx, `
 UPDATE accounts SET name = ?, single_password = ?, online_only = ?, username = ?, password = ?, updated_at = ?
-WHERE id = ?`, name, sp, oo, username, password, now, id)
-	return err
+WHERE id = ?`, name, sp, oo, name, password, now, id)
+	if err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "unique") {
+			return fmt.Errorf("org name already in use")
+		}
+		return err
+	}
+	return nil
 }
 
 func (s *Store) DeleteAccount(ctx context.Context, id int64) error {

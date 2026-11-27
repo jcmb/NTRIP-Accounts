@@ -41,6 +41,10 @@ button, .btn { margin-top: 0.5rem; padding: 0.35rem 0.75rem; cursor: pointer; }
 code { background: #f0f0f0; padding: 0.1rem 0.3rem; }
 a { color: #06c; }
 .nav { margin-bottom: 1rem; }
+.settings-section { margin: 1rem 0; padding: 0.85rem 1rem; border: 1px solid #ddd; background: #fff; border-radius: 4px; }
+.settings-section.grouped { border-left: 4px solid #06c; background: #f7fafe; }
+.settings-section h3 { font-size: 0.95rem; margin: 0 0 0.5rem; }
+.settings-section > .muted:first-of-type { margin-top: 0.35rem; }
 `
 
 var loginTmpl = template.Must(template.New("login").Parse(`<!DOCTYPE html>
@@ -82,7 +86,7 @@ var pageTmpl = template.Must(template.New("admin").Parse(`<!DOCTYPE html>
 <table>
 <thead>
 <tr>
-<th>Name</th>
+<th>Org name</th>
 <th>Port</th>
 <th>Mountpoints</th>
 <th></th>
@@ -110,9 +114,9 @@ var pageTmpl = template.Must(template.New("admin").Parse(`<!DOCTYPE html>
 
 <form class="block" method="post" action="/account/create">
 <h2 style="margin-top:0">Create account</h2>
-<label>Name</label>
+<label>Org name</label>
 <input type="text" name="name" required placeholder="Customer A" {{if .PortPoolExhausted}}disabled{{end}}>
-<p class="muted">NTRIP listen port is assigned automatically (next free port in {{.FirstPort}}–{{.LastPort}}). You become the first user of the account. Ports used: {{.PortsUsed}}/{{.PortsCapacity}}.</p>
+<p class="muted">Org name must be unique. It is also the 3rd-party username when single-password mode is enabled. NTRIP listen port is assigned automatically (next free port in {{.FirstPort}}–{{.LastPort}}). You become the first user of the account. Ports used: {{.PortsUsed}}/{{.PortsCapacity}}.</p>
 <button type="submit" {{if .PortPoolExhausted}}disabled{{end}}>Create</button>
 </form>
 </body>
@@ -135,22 +139,30 @@ var accountTmpl = template.Must(template.New("account").Parse(`<!DOCTYPE html>
 <form class="block" method="post" action="/account/update">
 <input type="hidden" name="id" value="{{.Account.ID}}">
 <h2 style="margin-top:0">Settings</h2>
-<label>Name</label>
+<label>Org name</label>
 <input type="text" name="name" value="{{.Account.Name}}" required>
-<p class="muted">Listen port <code>{{.Account.Port}}</code> is assigned automatically and cannot be changed.</p>
-<label class="inline"><input type="checkbox" name="single_password" value="1" {{if .Account.SinglePassword}}checked{{end}} id="single-password"> Use single 3rd-party password</label>
-<p class="muted">When enabled, clients authenticate with one shared username/password. Matching requests use each mountpoint’s stored IBSS credentials. Wrong credentials return 401. Unknown or down mountpoints are forwarded to IBSS.</p>
-<label>3rd-party username</label>
-<input type="text" name="account_username" value="{{.Account.Username}}" autocomplete="off">
+<p class="muted">Must be unique across the system. Listen port <code>{{.Account.Port}}</code> is assigned automatically and cannot be changed.</p>
+
+<div class="settings-section grouped">
+<h3>Use single 3rd-party password</h3>
+<label class="inline"><input type="checkbox" name="single_password" value="1" {{if .Account.SinglePassword}}checked{{end}} id="single-password"> Enable</label>
+<p class="muted">When enabled, clients authenticate with one shared username/password.</p>
+<p class="muted">3rd-party username is the org name: <code>{{.Account.Name}}</code></p>
 <label>3rd-party password</label>
 <div class="pw-row">
 <input type="password" id="account-password" name="account_password" value="{{.Account.Password}}" autocomplete="off">
 <label class="inline"><input type="checkbox" id="show-account-password" onclick="toggleAccountPassword()"> Show password</label>
 </div>
-<label class="inline"><input type="checkbox" name="online_only" value="1" {{if .Account.OnlineOnly}}checked{{end}}> Online only</label>
-<p class="muted">When checked, the local sourcetable lists only online bases. Mountpoints need saved usernames (and passwords for health checks).</p>
 {{if .WarnMissingStreamCreds}}<p class="warning">Single 3rd-party password works best when every mountpoint has a saved IBSS username and password. Some streams are missing credentials.</p>{{end}}
+</div>
+
+<div class="settings-section">
+<h3>Online only</h3>
+<label class="inline"><input type="checkbox" name="online_only" value="1" {{if .Account.OnlineOnly}}checked{{end}}> Enable</label>
+<p class="muted">When checked, the local sourcetable lists only online bases. Mountpoints need saved usernames (and passwords for health checks).</p>
 {{if .WarnOnlineOnlyCreds}}<p class="warning">Online only requires saved usernames on mountpoints. Some streams have no saved username.</p>{{end}}
+</div>
+
 <button type="submit">Save</button>
 </form>
 
@@ -274,7 +286,7 @@ var consoleTmpl = template.Must(template.New("console").Parse(`<!DOCTYPE html>
 <table>
 <thead>
 <tr>
-<th>Name</th>
+<th>Org name</th>
 <th>Port</th>
 <th>Bases loaded</th>
 <th>Active</th>
@@ -716,9 +728,8 @@ func (s *Server) handleUpdate(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimSpace(r.FormValue("name"))
 	singlePassword := r.FormValue("single_password") == "1"
 	onlineOnly := r.FormValue("online_only") == "1"
-	username := strings.TrimSpace(r.FormValue("account_username"))
 	password := r.FormValue("account_password")
-	if err := s.mgr.Store().UpdateAccountSettings(r.Context(), id, name, singlePassword, onlineOnly, username, password); err != nil {
+	if err := s.mgr.Store().UpdateAccountSettings(r.Context(), id, name, singlePassword, onlineOnly, password); err != nil {
 		redirectFlash(w, r, fmt.Sprintf("/account?id=%d", id), err.Error(), true)
 		return
 	}

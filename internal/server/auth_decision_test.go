@@ -8,20 +8,20 @@ import (
 )
 
 func TestAccountAuthStatus(t *testing.T) {
-	acct := store.Account{Username: "3p", Password: "secret", SinglePassword: true}
+	acct := store.Account{Name: "AcmeOrg", Password: "secret", SinglePassword: true}
 	if accountAuthStatus(acct, ntripproto.Request{}) != authNone {
 		t.Fatal("no auth")
 	}
-	if accountAuthStatus(acct, ntripproto.Request{HasAuth: true, Username: "3p", Password: "secret"}) != authMatch {
+	if accountAuthStatus(acct, ntripproto.Request{HasAuth: true, Username: "AcmeOrg", Password: "secret"}) != authMatch {
 		t.Fatal("match")
 	}
-	if accountAuthStatus(acct, ntripproto.Request{HasAuth: true, Username: "3p", Password: "wrong"}) != authWrong {
+	if accountAuthStatus(acct, ntripproto.Request{HasAuth: true, Username: "AcmeOrg", Password: "wrong"}) != authWrong {
 		t.Fatal("wrong")
 	}
 }
 
 func TestSinglePasswordConfigured(t *testing.T) {
-	a := store.Account{SinglePassword: true, Username: "u", Password: "p"}
+	a := store.Account{Name: "Org", SinglePassword: true, Password: "p"}
 	if !a.SinglePasswordConfigured() {
 		t.Fatal("expected configured")
 	}

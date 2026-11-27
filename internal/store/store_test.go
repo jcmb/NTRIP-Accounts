@@ -121,22 +121,25 @@ func TestAccountSinglePasswordSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if acct.SinglePassword || acct.OnlineOnly || acct.Username != "" {
+	if acct.SinglePassword || acct.OnlineOnly {
 		t.Fatalf("defaults: %+v", acct)
 	}
 
-	if err := st.UpdateAccountSettings(ctx, acct.ID, "pw-demo", true, true, "3puser", "3ppass"); err != nil {
+	if err := st.UpdateAccountSettings(ctx, acct.ID, "pw-demo", true, true, "3ppass"); err != nil {
 		t.Fatal(err)
 	}
 	acct, err = st.GetAccount(ctx, acct.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !acct.SinglePassword || !acct.OnlineOnly || acct.Username != "3puser" || acct.Password != "3ppass" {
+	if !acct.SinglePassword || !acct.OnlineOnly || acct.ThirdPartyUsername() != "pw-demo" || acct.Password != "3ppass" {
 		t.Fatalf("settings not saved: %+v", acct)
 	}
 	if !acct.SinglePasswordConfigured() {
 		t.Fatal("expected SinglePasswordConfigured")
+	}
+	if _, err := st.CreateAccount(ctx, "pw-demo", 3001, 9999, 3000); err == nil {
+		t.Fatal("expected duplicate org name error")
 	}
 
 	mp, err := st.GetMountpointByName(ctx, acct.ID, "missing")

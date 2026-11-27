@@ -2,7 +2,7 @@
 
 NTRIP-Accounts is a per-account NTRIP proxy for **legacy clients that do not send a username and password**. It sits in front of Trimble IBSS (`share.ibss.trimble.com:2101`) and is designed to run on the same host as [NTRIP-Nearest](https://github.com/gkirk/NTRIP-Nearest).
 
-**Current version:** 1.6.0
+**Current version:** 1.6.1
 
 ## Why it exists
 
@@ -51,15 +51,15 @@ cp secrets/mailgun_api_key.example secrets/mailgun_api_key
 
 ### Single 3rd-party password (per account)
 
-Optional account setting: one shared username/password for clients.
+Optional account setting: one shared password for clients. The **org name** is the 3rd-party username (unique system-wide).
 
 | Client auth | Sourcetable | Stream |
 |-------------|-------------|--------|
 | None | Local sourcetable | Passthrough to IBSS |
-| Matches account | Local sourcetable | If mountpoint is known, up, and has saved IBSS creds → connect with those creds; otherwise passthrough |
+| Matches org name + password | Local sourcetable | If mountpoint is known, up, and has saved IBSS creds → connect with those creds; otherwise passthrough |
 | Wrong | `401 invalid username/password` | `401 invalid username/password` |
 
-If the option is on but account username/password are empty, behavior stays legacy (client Auth forwarded).
+If the option is on but the account password is empty, behavior stays legacy (client Auth forwarded).
 
 **Online only:** local sourcetable lists only online bases that have a saved username. Mountpoints should save IBSS usernames/passwords for health checks and for the inject path above.
 
