@@ -135,10 +135,9 @@ func (h *Handler) serveLocalSourcetable(ctx context.Context, conn net.Conn, acct
 
 	var mps []store.Mountpoint
 	var err error
-	if acct.SinglePasswordConfigured() && !acct.OnlineOnly {
-		// All known bases for this account (including down / unmonitored).
-		mps, err = h.store.ListMountpoints(ctx, acct.ID)
-	} else if acct.OnlineOnly {
+	// Single 3rd-party password mode always uses Online only filtering.
+	onlineOnly := acct.OnlineOnly || acct.SinglePasswordConfigured()
+	if onlineOnly {
 		mps, err = h.store.ListUpMountpoints(ctx, acct.ID)
 		if err == nil {
 			filtered := mps[:0]

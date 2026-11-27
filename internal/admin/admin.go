@@ -132,7 +132,7 @@ var accountTmpl = template.Must(template.New("account").Parse(`<!DOCTYPE html>
 <body>
 <p class="nav"><a href="/">&larr; Your accounts</a>{{if .IsConsoleAdmin}} · <a href="/console">Admin console</a>{{end}} · Signed in as <code>{{.Email}}</code> · <a href="/logout">Sign out</a></p>
 <h1>{{.Account.Name}}</h1>
-<p class="meta">Listen <code>{{.ListenHost}}:{{.Account.Port}}</code></p>
+<p class="meta">Listen <code>{{.ServerName}}:{{.Account.Port}}</code></p>
 {{if .Flash}}<p class="flash {{if .FlashErr}}err{{end}}">{{.Flash}}</p>{{end}}
 {{if .HasCMRx}}<p class="warning"><strong>Warning:</strong> One or more mountpoints use CMRx format. CMRx will not work with 3rd parties.</p>{{end}}
 
@@ -145,7 +145,7 @@ var accountTmpl = template.Must(template.New("account").Parse(`<!DOCTYPE html>
 
 <div class="settings-section grouped">
 <h3>Use single 3rd-party password</h3>
-<label class="inline"><input type="checkbox" name="single_password" value="1" {{if .Account.SinglePassword}}checked{{end}} id="single-password"> Enable</label>
+<label class="inline"><input type="checkbox" name="single_password" value="1" {{if .Account.SinglePassword}}checked{{end}} id="single-password" onchange="syncOnlineOnly()"> Enable</label>
 <p class="muted">When enabled, clients authenticate with one shared username/password.</p>
 <p class="muted">3rd-party username is the org name: <code>{{.Account.Name}}</code></p>
 <label>3rd-party password</label>
@@ -158,8 +158,8 @@ var accountTmpl = template.Must(template.New("account").Parse(`<!DOCTYPE html>
 
 <div class="settings-section">
 <h3>Online only</h3>
-<label class="inline"><input type="checkbox" name="online_only" value="1" {{if .Account.OnlineOnly}}checked{{end}}> Enable</label>
-<p class="muted">When checked, the local sourcetable lists only online bases. Mountpoints need saved usernames (and passwords for health checks).</p>
+<label class="inline"><input type="checkbox" name="online_only" value="1" {{if or .Account.OnlineOnly .Account.SinglePassword}}checked{{end}} id="online-only"> Enable</label>
+<p class="muted">When checked, the local sourcetable lists only online bases. Mountpoints need saved usernames (and passwords for health checks). Required (and locked) when single 3rd-party password is enabled.</p>
 {{if .WarnOnlineOnlyCreds}}<p class="warning">Online only requires saved usernames on mountpoints. Some streams have no saved username.</p>{{end}}
 </div>
 
@@ -264,6 +264,18 @@ function toggleAccountPassword() {
   if (!input || !show) return;
   input.type = show.checked ? 'text' : 'password';
 }
+function syncOnlineOnly() {
+  var single = document.getElementById('single-password');
+  var online = document.getElementById('online-only');
+  if (!single || !online) return;
+  if (single.checked) {
+    online.checked = true;
+    online.disabled = true;
+  } else {
+    online.disabled = false;
+  }
+}
+syncOnlineOnly();
 </script>
 </body>
 </html>`))
@@ -325,6 +337,7 @@ type Server struct {
 	mgr        *server.Manager
 	mailer     *mail.Sender
 	listenHost string
+	serverName string
 	upstream   string
 	publicURL  string
 	version    string
@@ -333,6 +346,7 @@ type Server struct {
 
 type Options struct {
 	ListenHost string
+	ServerName string
 	Upstream   string
 	PublicURL  string
 	Version    string
@@ -350,10 +364,14 @@ func New(mgr *server.Manager, opts Options) *Server {
 	if opts.PublicURL == "" {
 		opts.PublicURL = config.DefaultPublicURL
 	}
+	if opts.ServerName == "" {
+		opts.ServerName = config.CASHost
+	}
 	return &Server{
 		mgr:        mgr,
 		mailer:     opts.Mailer,
 		listenHost: opts.ListenHost,
+		serverName: opts.ServerName,
 		upstream:   opts.Upstream,
 		publicURL:  opts.PublicURL,
 		version:    opts.Version,
@@ -461,6 +479,7 @@ type accountData struct {
 	Email                  string
 	Version                string
 	ListenHost             string
+	ServerName             string
 	Account                store.Account
 	Mountpoints            []mountpointRow
 	Members                []memberRow
@@ -680,13 +699,14 @@ func (s *Server) renderAccount(w http.ResponseWriter, r *http.Request, id int64,
 		Email:                  email,
 		Version:                s.version,
 		ListenHost:             s.listenHost,
+		ServerName:             s.serverName,
 		Account:                acct,
 		Mountpoints:            rows,
 		Members:                memberRows,
 		CanRemoveMembers:       len(members) > 1,
 		HasCMRx:                hasCMRx,
 		WarnMissingStreamCreds: acct.SinglePassword && len(mps) > 0 && missingStreamCreds,
-		WarnOnlineOnlyCreds:    acct.OnlineOnly && len(mps) > 0 && missingUsername,
+		WarnOnlineOnlyCreds:    (acct.OnlineOnly || acct.SinglePassword) && len(mps) > 0 && missingUsername,
 		IsConsoleAdmin:         isConsoleAdmin(email),
 		Flash:                  flash,
 		FlashErr:               flashErr,
@@ -728,6 +748,10 @@ func (s *Server) handleUpdate(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimSpace(r.FormValue("name"))
 	singlePassword := r.FormValue("single_password") == "1"
 	onlineOnly := r.FormValue("online_only") == "1"
+	if singlePassword {
+		// Single 3rd-party password mode always requires Online only.
+		onlineOnly = true
+	}
 	password := r.FormValue("account_password")
 	if err := s.mgr.Store().UpdateAccountSettings(r.Context(), id, name, singlePassword, onlineOnly, password); err != nil {
 		redirectFlash(w, r, fmt.Sprintf("/account?id=%d", id), err.Error(), true)

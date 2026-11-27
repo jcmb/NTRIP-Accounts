@@ -18,7 +18,7 @@ import (
 	"github.com/gkirk/NTRIP-Accounts/internal/store"
 )
 
-var version = "1.6.1"
+var version = "1.6.2"
 
 func main() {
 	cfg := config.Default()
@@ -82,6 +82,7 @@ func main() {
 	}, logger)
 	adminSrv := admin.New(mgr, admin.Options{
 		ListenHost: cfg.ListenHost,
+		ServerName: config.CASHost,
 		Upstream:   cfg.UpstreamBaseURL,
 		PublicURL:  cfg.PublicURL,
 		Version:    version,
