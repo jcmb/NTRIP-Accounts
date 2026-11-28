@@ -214,10 +214,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) audit(r *http.Request, email, action, detail string, accountID int64) {
-	remote := ""
-	if r != nil {
-		remote = r.RemoteAddr
-	}
+	remote := clientIP(r)
 	if err := s.mgr.Store().AppendAudit(r.Context(), email, action, detail, accountID, remote); err != nil {
 		s.logger.Warn("audit log failed", "action", action, "error", err)
 	}

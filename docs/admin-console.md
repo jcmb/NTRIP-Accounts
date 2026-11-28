@@ -40,4 +40,4 @@ Recent web UI actions (newest first), including:
 - Mountpoint delete
 - Member add / remove
 
-Each row includes who, when, action, detail, account id, and remote address.
+Each row includes who, when, action, detail, account id, and remote address (from `X-Forwarded-For` / `X-Real-IP` when the UI is behind Caddy on localhost).
