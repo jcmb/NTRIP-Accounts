@@ -13,6 +13,13 @@ func TestClientIPBehindProxy(t *testing.T) {
 	if got := clientIP(req); got != "203.0.113.10" {
 		t.Fatalf("got %q", got)
 	}
+
+	req = httptest.NewRequest(http.MethodGet, "/", nil)
+	req.RemoteAddr = "127.0.0.1:54886"
+	req.Header.Set("X-Forwarded-For", "127.0.0.1, 203.0.113.44")
+	if got := clientIP(req); got != "203.0.113.44" {
+		t.Fatalf("skip loopback in XFF: got %q", got)
+	}
 }
 
 func TestClientIPDirect(t *testing.T) {

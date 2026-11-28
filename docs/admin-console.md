@@ -41,3 +41,5 @@ Recent web UI actions (newest first), including:
 - Member add / remove
 
 Each row includes who, when, action, detail, account id, and remote address (from `X-Forwarded-For` / `X-Real-IP` when the UI is behind Caddy on localhost).
+
+If Remote shows `127.0.0.1`, Caddy is not sending the client IP upstream—see [Caddy reverse proxy](caddy.md).

@@ -19,7 +19,7 @@ import (
 	"github.com/gkirk/NTRIP-Accounts/internal/store"
 )
 
-var version = "1.7.3"
+var version = "1.7.4"
 
 func main() {
 	cfg := config.Default()

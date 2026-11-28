@@ -13,6 +13,7 @@ NTRIP-Accounts is a per-organization NTRIP caster for **third-party / legacy GNS
 | [Client setup](client-setup.md) | Pointing a rover / NTRIP client at your port |
 | [Single 3rd-party password](single-password.md) | Shared org username/password for clients |
 | [Admin console](admin-console.md) | System-wide view (configured console admin only) |
+| [Caddy reverse proxy](caddy.md) | HTTPS + real client IP for the admin UI |
 | [FAQ](faq.md) | Common questions |
 
 Operator build/deploy notes remain in the repository [README](../README.md).
