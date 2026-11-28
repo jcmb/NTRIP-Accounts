@@ -13,7 +13,7 @@ import (
 
 const (
 	loginTokenTTL = 15 * time.Minute
-	sessionTTL    = 14 * 24 * time.Hour
+	sessionTTL    = 24 * time.Hour
 )
 
 // NormalizeEmail lowercases and validates an email address.

@@ -139,7 +139,10 @@ CREATE TABLE IF NOT EXISTS sessions (
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_email ON sessions(email);
 `)
-	return err
+	if err != nil {
+		return err
+	}
+	return s.ensureAuditTable()
 }
 
 func (s *Store) ensureColumn(table, column, decl string) error {

@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -15,6 +16,9 @@ const (
 	DefaultDomain  = "login.trimbletools.com"
 	DefaultFrom    = "NTRIP-Accounts <noreply@login.trimbletools.com>"
 	DefaultAPIBase = "https://api.mailgun.net"
+
+	minIntervalGlobal = time.Second
+	minIntervalPerAddr = time.Minute
 )
 
 // Config holds Mailgun settings. APIKey must come from the environment or a
@@ -31,6 +35,10 @@ type Sender struct {
 	cfg    Config
 	logger *slog.Logger
 	client *http.Client
+
+	mu           sync.Mutex
+	lastGlobal   time.Time
+	lastPerEmail map[string]time.Time
 }
 
 func New(cfg Config, logger *slog.Logger) *Sender {
@@ -47,9 +55,10 @@ func New(cfg Config, logger *slog.Logger) *Sender {
 		cfg.APIBase = DefaultAPIBase
 	}
 	return &Sender{
-		cfg:    cfg,
-		logger: logger,
-		client: &http.Client{Timeout: 20 * time.Second},
+		cfg:          cfg,
+		logger:       logger,
+		client:       &http.Client{Timeout: 20 * time.Second},
+		lastPerEmail: make(map[string]time.Time),
 	}
 }
 
@@ -73,11 +82,23 @@ func (s *Sender) Configured() bool {
 	return strings.TrimSpace(s.cfg.APIKey) != ""
 }
 
+// CheckRateLimit reports whether a magic-link email may be sent now.
+func (s *Sender) CheckRateLimit(toEmail string) error {
+	return s.checkRateLimit(strings.TrimSpace(strings.ToLower(toEmail)))
+}
+
 func (s *Sender) SendMagicLink(toEmail, link string) error {
+	toEmail = strings.TrimSpace(strings.ToLower(toEmail))
+	if err := s.checkRateLimit(toEmail); err != nil {
+		s.logger.Warn("magic login email rate limited", "to", toEmail, "error", err)
+		return err
+	}
+
 	subject := "Your NTRIP-Accounts login link"
 	body := fmt.Sprintf("Click this link to sign in to NTRIP-Accounts:\n\n%s\n\nThis link expires in 15 minutes. If you did not request it, ignore this email.\n", link)
 
 	if !s.Configured() {
+		s.recordSend(toEmail)
 		s.logger.Warn("magic login link (Mailgun API key not set; link logged only)",
 			"to", toEmail,
 			"link", link,
@@ -114,5 +135,39 @@ func (s *Sender) SendMagicLink(toEmail, link string) error {
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("mailgun HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
 	}
+	s.recordSend(toEmail)
 	return nil
+}
+
+func (s *Sender) checkRateLimit(toEmail string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	if !s.lastGlobal.IsZero() {
+		if wait := minIntervalGlobal - now.Sub(s.lastGlobal); wait > 0 {
+			return fmt.Errorf("please wait a moment before requesting another login email")
+		}
+	}
+	if last, ok := s.lastPerEmail[toEmail]; ok {
+		if wait := minIntervalPerAddr - now.Sub(last); wait > 0 {
+			secs := int(wait.Seconds()) + 1
+			return fmt.Errorf("please wait %d seconds before requesting another login email for this address", secs)
+		}
+	}
+	return nil
+}
+
+func (s *Sender) recordSend(toEmail string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	s.lastGlobal = now
+	s.lastPerEmail[toEmail] = now
+	// Drop stale per-address entries to bound map growth.
+	cutoff := now.Add(-2 * minIntervalPerAddr)
+	for email, t := range s.lastPerEmail {
+		if t.Before(cutoff) {
+			delete(s.lastPerEmail, email)
+		}
+	}
 }

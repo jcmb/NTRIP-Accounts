@@ -59,6 +59,7 @@ var loginTmpl = template.Must(template.New("login").Parse(`<!DOCTYPE html>
 <p class="meta">v{{.Version}} · sign in with an email login link</p>
 {{if .Flash}}<p class="flash {{if .FlashErr}}err{{end}}">{{.Flash}}</p>{{end}}
 <form class="block" method="post" action="/login">
+<input type="hidden" name="csrf_token" value="{{.CSRF}}">
 <label>Email</label>
 <input type="email" name="email" value="{{.Email}}" required autocomplete="username" autofocus>
 <button type="submit">Email me a login link</button>
@@ -77,9 +78,9 @@ var pageTmpl = template.Must(template.New("admin").Parse(`<!DOCTYPE html>
 <body>
 <p class="nav">Signed in as <code>{{.Email}}</code>{{if .IsConsoleAdmin}} · <a href="/console">Admin console</a>{{end}} · <a href="/logout">Sign out</a></p>
 <h1>Your accounts</h1>
-<p class="meta">v{{.Version}} · upstream {{.Upstream}} · ports {{.FirstPort}}–{{.LastPort}}</p>
+<p class="meta">v{{.Version}} · upstream {{.Upstream}}</p>
 {{if .Flash}}<p class="flash {{if .FlashErr}}err{{end}}">{{.Flash}}</p>{{end}}
-{{if .PortPoolExhausted}}<p class="warning"><strong>Warning:</strong> All NTRIP account ports in {{.FirstPort}}–{{.LastPort}} are in use ({{.PortsUsed}}/{{.PortsCapacity}}). Delete an account before creating another.</p>{{end}}
+{{if .PortPoolExhausted}}<p class="warning"><strong>Warning:</strong> All NTRIP account ports are in use ({{.PortsUsed}}/{{.PortsCapacity}}). Delete an account before creating another.</p>{{end}}
 
 <h2>Accounts</h2>
 {{if .Accounts}}
@@ -100,6 +101,7 @@ var pageTmpl = template.Must(template.New("admin").Parse(`<!DOCTYPE html>
 <td>{{.MountCount}} up / {{.MountTotal}}{{if .DownCount}} <span class="down">({{.DownCount}} down)</span>{{end}}</td>
 <td>
 <form class="inline" method="post" action="/account/delete" onsubmit="return confirm('Delete account {{.Name}}?');">
+<input type="hidden" name="csrf_token" value="{{$.CSRF}}">
 <input type="hidden" name="id" value="{{.ID}}">
 <button type="submit">Delete</button>
 </form>
@@ -113,10 +115,11 @@ var pageTmpl = template.Must(template.New("admin").Parse(`<!DOCTYPE html>
 {{end}}
 
 <form class="block" method="post" action="/account/create">
+<input type="hidden" name="csrf_token" value="{{.CSRF}}">
 <h2 style="margin-top:0">Create account</h2>
 <label>Org name</label>
 <input type="text" name="name" required placeholder="Customer A" {{if .PortPoolExhausted}}disabled{{end}}>
-<p class="muted">Org name must be unique. It is also the 3rd-party username when single-password mode is enabled. NTRIP listen port is assigned automatically (next free port in {{.FirstPort}}–{{.LastPort}}). You become the first user of the account. Ports used: {{.PortsUsed}}/{{.PortsCapacity}}.</p>
+<p class="muted">Org name must be unique. It is also the 3rd-party username when single-password mode is enabled. NTRIP listen port is assigned automatically. You become the first user of the account.</p>
 <button type="submit" {{if .PortPoolExhausted}}disabled{{end}}>Create</button>
 </form>
 </body>
@@ -137,6 +140,7 @@ var accountTmpl = template.Must(template.New("account").Parse(`<!DOCTYPE html>
 {{if .HasCMRx}}<p class="warning"><strong>Warning:</strong> One or more mountpoints use CMRx format. CMRx will not work with 3rd parties.</p>{{end}}
 
 <form class="block" method="post" action="/account/update">
+<input type="hidden" name="csrf_token" value="{{.CSRF}}">
 <input type="hidden" name="id" value="{{.Account.ID}}">
 <h2 style="margin-top:0">Settings</h2>
 <label>Org name</label>
@@ -167,6 +171,7 @@ var accountTmpl = template.Must(template.New("account").Parse(`<!DOCTYPE html>
 </form>
 
 <form class="block" method="post" action="/account/import">
+<input type="hidden" name="csrf_token" value="{{.CSRF}}">
 <input type="hidden" name="id" value="{{.Account.ID}}">
 <h2 style="margin-top:0">Add stream from IBSS</h2>
 <p class="muted">Enter a username and password to fetch stream details from <code>share.ibss.trimble.com</code>. Usually one stream is returned; if multiple are returned, each is stored. Credentials are stored on each stream only if you choose to save them (needed for health checks).</p>
@@ -193,6 +198,7 @@ var accountTmpl = template.Must(template.New("account").Parse(`<!DOCTYPE html>
 <td>
 {{if $.CanRemoveMembers}}
 <form class="inline" method="post" action="/account/member/remove" onsubmit="return confirm('Remove {{.Email}} from this account?');">
+<input type="hidden" name="csrf_token" value="{{$.CSRF}}">
 <input type="hidden" name="account_id" value="{{$.Account.ID}}">
 <input type="hidden" name="email" value="{{.Email}}">
 <button type="submit">Remove</button>
@@ -207,6 +213,7 @@ var accountTmpl = template.Must(template.New("account").Parse(`<!DOCTYPE html>
 </table>
 {{end}}
 <form class="block" method="post" action="/account/member/add">
+<input type="hidden" name="csrf_token" value="{{.CSRF}}">
 <input type="hidden" name="account_id" value="{{.Account.ID}}">
 <label>Add user by email</label>
 <input type="email" name="email" required placeholder="colleague@example.com">
@@ -232,6 +239,7 @@ var accountTmpl = template.Must(template.New("account").Parse(`<!DOCTYPE html>
 <td>{{if .IsCMRx}}<span class="warn">Warning: CMRx will not work with 3rd parties</span>{{else}}—{{end}}</td>
 <td>
 <form class="inline" method="post" action="/mountpoint/delete" onsubmit="return confirm('Delete mountpoint {{.Mountpoint}}?');">
+<input type="hidden" name="csrf_token" value="{{$.CSRF}}">
 <input type="hidden" name="account_id" value="{{$.Account.ID}}">
 <input type="hidden" name="id" value="{{.ID}}">
 <button type="submit">Delete</button>
@@ -246,6 +254,7 @@ var accountTmpl = template.Must(template.New("account").Parse(`<!DOCTYPE html>
 {{end}}
 
 <form class="block" method="post" action="/account/delete" onsubmit="return confirm('Delete account {{.Account.Name}}? This cannot be undone.');">
+<input type="hidden" name="csrf_token" value="{{.CSRF}}">
 <input type="hidden" name="id" value="{{.Account.ID}}">
 <h2 style="margin-top:0">Delete account</h2>
 <p class="muted">Removes this account, its mountpoints, and memberships. The listen port is freed for reuse.</p>
@@ -318,6 +327,7 @@ var consoleTmpl = template.Must(template.New("console").Parse(`<!DOCTYPE html>
 <td>{{if .PrimaryEmail}}{{.PrimaryEmail}}{{else}}—{{end}}</td>
 <td>
 <form class="inline" method="post" action="/account/delete" onsubmit="return confirm('Delete account {{.Name}}?');">
+<input type="hidden" name="csrf_token" value="{{$.CSRF}}">
 <input type="hidden" name="id" value="{{.ID}}">
 <input type="hidden" name="return" value="/console">
 <button type="submit">Delete</button>
@@ -330,28 +340,54 @@ var consoleTmpl = template.Must(template.New("console").Parse(`<!DOCTYPE html>
 {{else}}
 <p class="muted">No accounts on this server.</p>
 {{end}}
+
+<h2>Audit log</h2>
+<p class="muted">Recent admin UI actions (newest first).</p>
+{{if .Audit}}
+<table>
+<thead><tr><th>When</th><th>Who</th><th>Action</th><th>Detail</th><th>Account</th><th>Remote</th></tr></thead>
+<tbody>
+{{range .Audit}}
+<tr>
+<td>{{.When}}</td>
+<td>{{.Email}}</td>
+<td><code>{{.Action}}</code></td>
+<td>{{if .Detail}}{{.Detail}}{{else}}—{{end}}</td>
+<td>{{if .AccountID}}{{.AccountID}}{{else}}—{{end}}</td>
+<td>{{if .Remote}}{{.Remote}}{{else}}—{{end}}</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+{{else}}
+<p class="muted">No audit entries yet.</p>
+{{end}}
 </body>
 </html>`))
 
 type Server struct {
-	mgr        *server.Manager
-	mailer     *mail.Sender
-	listenHost string
-	serverName string
-	upstream   string
-	publicURL  string
-	version    string
-	logger     *slog.Logger
+	mgr               *server.Manager
+	mailer            *mail.Sender
+	listenHost        string
+	serverName        string
+	upstream          string
+	publicURL         string
+	version           string
+	logger            *slog.Logger
+	secureCookies     bool
+	consoleAdminEmail string
 }
 
 type Options struct {
-	ListenHost string
-	ServerName string
-	Upstream   string
-	PublicURL  string
-	Version    string
-	Mailer     *mail.Sender
-	Logger     *slog.Logger
+	ListenHost        string
+	ServerName        string
+	Upstream          string
+	PublicURL         string
+	Version           string
+	Mailer            *mail.Sender
+	Logger            *slog.Logger
+	SecureCookies     bool
+	ConsoleAdminEmail string
 }
 
 func New(mgr *server.Manager, opts Options) *Server {
@@ -367,15 +403,20 @@ func New(mgr *server.Manager, opts Options) *Server {
 	if opts.ServerName == "" {
 		opts.ServerName = config.CASHost
 	}
+	if opts.ConsoleAdminEmail == "" {
+		opts.ConsoleAdminEmail = config.DefaultConsoleAdminEmail
+	}
 	return &Server{
-		mgr:        mgr,
-		mailer:     opts.Mailer,
-		listenHost: opts.ListenHost,
-		serverName: opts.ServerName,
-		upstream:   opts.Upstream,
-		publicURL:  opts.PublicURL,
-		version:    opts.Version,
-		logger:     opts.Logger,
+		mgr:               mgr,
+		mailer:            opts.Mailer,
+		listenHost:        opts.ListenHost,
+		serverName:        opts.ServerName,
+		upstream:          opts.Upstream,
+		publicURL:         opts.PublicURL,
+		version:           opts.Version,
+		logger:            opts.Logger,
+		secureCookies:     opts.SecureCookies,
+		consoleAdminEmail: opts.ConsoleAdminEmail,
 	}
 }
 
@@ -394,14 +435,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/", s.withAuth(s.handleIndex))
 	mux.HandleFunc("/console", s.withAuth(s.handleConsole))
 	mux.HandleFunc("/account", s.withAuth(s.handleAccount))
-	mux.HandleFunc("/account/create", s.withAuth(s.handleCreate))
-	mux.HandleFunc("/account/update", s.withAuth(s.handleUpdate))
-	mux.HandleFunc("/account/delete", s.withAuth(s.handleDelete))
-	mux.HandleFunc("/account/import", s.withAuth(s.handleImport))
-	mux.HandleFunc("/account/member/add", s.withAuth(s.handleMemberAdd))
-	mux.HandleFunc("/account/member/remove", s.withAuth(s.handleMemberRemove))
-	mux.HandleFunc("/mountpoint/delete", s.withAuth(s.handleDeleteMountpoint))
-	return mux
+	mux.HandleFunc("/account/create", s.withAuth(s.withCSRF(s.handleCreate)))
+	mux.HandleFunc("/account/update", s.withAuth(s.withCSRF(s.handleUpdate)))
+	mux.HandleFunc("/account/delete", s.withAuth(s.withCSRF(s.handleDelete)))
+	mux.HandleFunc("/account/import", s.withAuth(s.withCSRF(s.handleImport)))
+	mux.HandleFunc("/account/member/add", s.withAuth(s.withCSRF(s.handleMemberAdd)))
+	mux.HandleFunc("/account/member/remove", s.withAuth(s.withCSRF(s.handleMemberRemove)))
+	mux.HandleFunc("/mountpoint/delete", s.withAuth(s.withCSRF(s.handleDeleteMountpoint)))
+	return securityHeaders(mux)
 }
 
 type loginData struct {
@@ -409,6 +450,7 @@ type loginData struct {
 	Flash    string
 	FlashErr bool
 	Email    string
+	CSRF     string
 }
 
 type accountRow struct {
@@ -434,6 +476,7 @@ type indexData struct {
 	PortsCapacity     int
 	PortPoolExhausted bool
 	IsConsoleAdmin    bool
+	CSRF              string
 }
 
 type consoleAccountRow struct {
@@ -446,10 +489,20 @@ type consoleAccountRow struct {
 	PrimaryEmail string
 }
 
+type auditRow struct {
+	When      string
+	Email     string
+	Action    string
+	Detail    string
+	AccountID int64
+	Remote    string
+}
+
 type consoleData struct {
 	Email             string
 	Version           string
 	Accounts          []consoleAccountRow
+	Audit             []auditRow
 	Flash             string
 	FlashErr          bool
 	FirstPort         int
@@ -457,6 +510,7 @@ type consoleData struct {
 	PortsUsed         int
 	PortsCapacity     int
 	PortPoolExhausted bool
+	CSRF              string
 }
 
 type mountpointRow struct {
@@ -493,6 +547,7 @@ type accountData struct {
 	ImportUsername         string
 	ImportPassword         string
 	ImportSave             bool
+	CSRF                   string
 }
 
 type importForm struct {
@@ -553,7 +608,7 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	used, capacity, exhausted, _ := s.mgr.Store().PortPoolStats(ctx, config.FirstAccountPort, config.LastAccountPort, config.ConfigPort)
-	flash, flashErr := takeFlash(w, r)
+	flash, flashErr := s.takeFlash(w, r)
 	_ = pageTmpl.Execute(w, indexData{
 		Email:             email,
 		Version:           s.version,
@@ -567,22 +622,14 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		PortsUsed:         used,
 		PortsCapacity:     capacity,
 		PortPoolExhausted: exhausted,
-		IsConsoleAdmin:    isConsoleAdmin(email),
+		IsConsoleAdmin:    s.isConsoleAdmin(email),
+		CSRF:              s.ensureCSRFToken(w, r),
 	})
-}
-
-func isConsoleAdmin(email string) bool {
-	normalized, err := store.NormalizeEmail(email)
-	if err != nil {
-		return false
-	}
-	admin, _ := store.NormalizeEmail(config.ConsoleAdminEmail)
-	return normalized == admin
 }
 
 func (s *Server) requireConsoleAdmin(w http.ResponseWriter, r *http.Request) (email string, ok bool) {
 	email = emailFromContext(r.Context())
-	if !isConsoleAdmin(email) {
+	if !s.isConsoleAdmin(email) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return email, false
 	}
@@ -617,11 +664,28 @@ func (s *Server) handleConsole(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	used, capacity, exhausted, _ := s.mgr.Store().PortPoolStats(ctx, config.FirstAccountPort, config.LastAccountPort, config.ConfigPort)
-	flash, flashErr := takeFlash(w, r)
+	auditEntries, _ := s.mgr.Store().ListAuditRecent(ctx, 100)
+	auditRows := make([]auditRow, 0, len(auditEntries))
+	for _, e := range auditEntries {
+		when := ""
+		if !e.At.IsZero() {
+			when = e.At.Local().Format("2006-01-02 15:04:05")
+		}
+		auditRows = append(auditRows, auditRow{
+			When:      when,
+			Email:     e.Email,
+			Action:    e.Action,
+			Detail:    e.Detail,
+			AccountID: e.AccountID,
+			Remote:    e.Remote,
+		})
+	}
+	flash, flashErr := s.takeFlash(w, r)
 	_ = consoleTmpl.Execute(w, consoleData{
 		Email:             email,
 		Version:           s.version,
 		Accounts:          rows,
+		Audit:             auditRows,
 		Flash:             flash,
 		FlashErr:          flashErr,
 		FirstPort:         config.FirstAccountPort,
@@ -629,6 +693,7 @@ func (s *Server) handleConsole(w http.ResponseWriter, r *http.Request) {
 		PortsUsed:         used,
 		PortsCapacity:     capacity,
 		PortPoolExhausted: exhausted,
+		CSRF:              s.ensureCSRFToken(w, r),
 	})
 }
 
@@ -641,7 +706,7 @@ func (s *Server) handleAccount(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.requireAccountMember(w, r, id); !ok {
 		return
 	}
-	flash, flashErr := takeFlash(w, r)
+	flash, flashErr := s.takeFlash(w, r)
 	s.renderAccount(w, r, id, importForm{Save: true}, flash, flashErr)
 }
 
@@ -707,12 +772,13 @@ func (s *Server) renderAccount(w http.ResponseWriter, r *http.Request, id int64,
 		HasCMRx:                hasCMRx,
 		WarnMissingStreamCreds: acct.SinglePassword && len(mps) > 0 && missingStreamCreds,
 		WarnOnlineOnlyCreds:    (acct.OnlineOnly || acct.SinglePassword) && len(mps) > 0 && missingUsername,
-		IsConsoleAdmin:         isConsoleAdmin(email),
+		IsConsoleAdmin:         s.isConsoleAdmin(email),
 		Flash:                  flash,
 		FlashErr:               flashErr,
 		ImportUsername:         form.Username,
 		ImportPassword:         form.Password,
 		ImportSave:             form.Save,
+		CSRF:                   s.ensureCSRFToken(w, r),
 	})
 }
 
@@ -725,14 +791,15 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimSpace(r.FormValue("name"))
 	acct, err := s.mgr.Store().CreateAccountWithOwner(r.Context(), name, email, config.FirstAccountPort, config.LastAccountPort, config.ConfigPort)
 	if err != nil {
-		redirectFlash(w, r, "/", err.Error(), true)
+		s.redirectFlash(w, r, "/", err.Error(), true)
 		return
 	}
+	s.audit(r, email, "account_create", name, acct.ID)
 	if err := s.mgr.Reload(r.Context()); err != nil {
-		redirectFlash(w, r, fmt.Sprintf("/account?id=%d", acct.ID), "Created but listen failed: "+err.Error(), true)
+		s.redirectFlash(w, r, fmt.Sprintf("/account?id=%d", acct.ID), "Created but listen failed: "+err.Error(), true)
 		return
 	}
-	redirectFlash(w, r, fmt.Sprintf("/account?id=%d", acct.ID),
+	s.redirectFlash(w, r, fmt.Sprintf("/account?id=%d", acct.ID),
 		fmt.Sprintf("Account created on port %d", acct.Port), false)
 }
 
@@ -753,11 +820,13 @@ func (s *Server) handleUpdate(w http.ResponseWriter, r *http.Request) {
 		onlineOnly = true
 	}
 	password := r.FormValue("account_password")
+	email := emailFromContext(r.Context())
 	if err := s.mgr.Store().UpdateAccountSettings(r.Context(), id, name, singlePassword, onlineOnly, password); err != nil {
-		redirectFlash(w, r, fmt.Sprintf("/account?id=%d", id), err.Error(), true)
+		s.redirectFlash(w, r, fmt.Sprintf("/account?id=%d", id), err.Error(), true)
 		return
 	}
-	redirectFlash(w, r, fmt.Sprintf("/account?id=%d", id), "Account updated", false)
+	s.audit(r, email, "account_update", name, id)
+	s.redirectFlash(w, r, fmt.Sprintf("/account?id=%d", id), "Account updated", false)
 }
 
 func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
@@ -772,7 +841,7 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 		ret = "/"
 	}
 	if ret == "/console" {
-		if !isConsoleAdmin(email) {
+		if !s.isConsoleAdmin(email) {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
@@ -781,11 +850,12 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	if err := s.mgr.Store().DeleteAccount(ctx, id); err != nil {
-		redirectFlash(w, r, ret, err.Error(), true)
+		s.redirectFlash(w, r, ret, err.Error(), true)
 		return
 	}
+	s.audit(r, email, "account_delete", "", id)
 	_ = s.mgr.Reload(ctx)
-	redirectFlash(w, r, ret, "Account deleted", false)
+	s.redirectFlash(w, r, ret, "Account deleted", false)
 }
 
 func (s *Server) handleImport(w http.ResponseWriter, r *http.Request) {
@@ -819,7 +889,8 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request) {
 	} else {
 		msg += " (password not saved)"
 	}
-	redirectFlash(w, r, fmt.Sprintf("/account?id=%d", id), msg, false)
+	s.audit(r, emailFromContext(r.Context()), "stream_import", fmt.Sprintf("%d streams user=%s save=%v", n, username, save), id)
+	s.redirectFlash(w, r, fmt.Sprintf("/account?id=%d", id), msg, false)
 }
 
 func (s *Server) handleDeleteMountpoint(w http.ResponseWriter, r *http.Request) {
@@ -833,10 +904,11 @@ func (s *Server) handleDeleteMountpoint(w http.ResponseWriter, r *http.Request) 
 	}
 	id, _ := strconv.ParseInt(r.FormValue("id"), 10, 64)
 	if err := s.mgr.Store().DeleteMountpoint(r.Context(), accountID, id); err != nil {
-		redirectFlash(w, r, fmt.Sprintf("/account?id=%d", accountID), err.Error(), true)
+		s.redirectFlash(w, r, fmt.Sprintf("/account?id=%d", accountID), err.Error(), true)
 		return
 	}
-	redirectFlash(w, r, fmt.Sprintf("/account?id=%d", accountID), "Mountpoint deleted", false)
+	s.audit(r, emailFromContext(r.Context()), "mountpoint_delete", fmt.Sprintf("id=%d", id), accountID)
+	s.redirectFlash(w, r, fmt.Sprintf("/account?id=%d", accountID), "Mountpoint deleted", false)
 }
 
 func (s *Server) handleMemberAdd(w http.ResponseWriter, r *http.Request) {
@@ -849,11 +921,13 @@ func (s *Server) handleMemberAdd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	email := strings.TrimSpace(r.FormValue("email"))
+	actor := emailFromContext(r.Context())
 	if err := s.mgr.Store().AddAccountMember(r.Context(), accountID, email); err != nil {
-		redirectFlash(w, r, fmt.Sprintf("/account?id=%d", accountID), err.Error(), true)
+		s.redirectFlash(w, r, fmt.Sprintf("/account?id=%d", accountID), err.Error(), true)
 		return
 	}
-	redirectFlash(w, r, fmt.Sprintf("/account?id=%d", accountID), "User added", false)
+	s.audit(r, actor, "member_add", email, accountID)
+	s.redirectFlash(w, r, fmt.Sprintf("/account?id=%d", accountID), "User added", false)
 }
 
 func (s *Server) handleMemberRemove(w http.ResponseWriter, r *http.Request) {
@@ -866,30 +940,33 @@ func (s *Server) handleMemberRemove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	email := strings.TrimSpace(r.FormValue("email"))
+	actor := emailFromContext(r.Context())
 	if err := s.mgr.Store().RemoveAccountMember(r.Context(), accountID, email); err != nil {
-		redirectFlash(w, r, fmt.Sprintf("/account?id=%d", accountID), err.Error(), true)
+		s.redirectFlash(w, r, fmt.Sprintf("/account?id=%d", accountID), err.Error(), true)
 		return
 	}
-	redirectFlash(w, r, fmt.Sprintf("/account?id=%d", accountID), "User removed", false)
+	s.audit(r, actor, "member_remove", email, accountID)
+	s.redirectFlash(w, r, fmt.Sprintf("/account?id=%d", accountID), "User removed", false)
 }
 
-func redirectFlash(w http.ResponseWriter, r *http.Request, path, msg string, isErr bool) {
-	http.SetCookie(w, &http.Cookie{
+func (s *Server) redirectFlash(w http.ResponseWriter, r *http.Request, path, msg string, isErr bool) {
+	s.setCookie(w, &http.Cookie{
 		Name:     "flash",
 		Value:    url.QueryEscape(msg),
 		Path:     "/",
 		MaxAge:   60,
 		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
 	})
 	if isErr {
-		http.SetCookie(w, &http.Cookie{Name: "flash_err", Value: "1", Path: "/", MaxAge: 60, HttpOnly: true})
+		s.setCookie(w, &http.Cookie{Name: "flash_err", Value: "1", Path: "/", MaxAge: 60, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 	} else {
-		http.SetCookie(w, &http.Cookie{Name: "flash_err", Value: "", Path: "/", MaxAge: -1, HttpOnly: true})
+		s.setCookie(w, &http.Cookie{Name: "flash_err", Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 	}
 	http.Redirect(w, r, path, http.StatusSeeOther)
 }
 
-func takeFlash(w http.ResponseWriter, r *http.Request) (string, bool) {
+func (s *Server) takeFlash(w http.ResponseWriter, r *http.Request) (string, bool) {
 	c, err := r.Cookie("flash")
 	if err != nil || c.Value == "" {
 		return "", false
@@ -898,8 +975,8 @@ func takeFlash(w http.ResponseWriter, r *http.Request) (string, bool) {
 	if e, err := r.Cookie("flash_err"); err == nil && e.Value == "1" {
 		isErr = true
 	}
-	http.SetCookie(w, &http.Cookie{Name: "flash", Value: "", Path: "/", MaxAge: -1, HttpOnly: true})
-	http.SetCookie(w, &http.Cookie{Name: "flash_err", Value: "", Path: "/", MaxAge: -1, HttpOnly: true})
+	s.setCookie(w, &http.Cookie{Name: "flash", Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+	s.setCookie(w, &http.Cookie{Name: "flash_err", Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 	msg, _ := url.QueryUnescape(c.Value)
 	return msg, isErr
 }

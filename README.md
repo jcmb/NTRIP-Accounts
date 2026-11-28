@@ -2,7 +2,7 @@
 
 NTRIP-Accounts is a per-account NTRIP proxy for **legacy clients that do not send a username and password**. It sits in front of Trimble IBSS (`share.ibss.trimble.com:2101`) and is designed to run on the same host as [NTRIP-Nearest](https://github.com/gkirk/NTRIP-Nearest).
 
-**Current version:** 1.6.2
+**Current version:** 1.7.0
 
 ## Why it exists
 
@@ -65,7 +65,9 @@ If the option is on but the account password is empty, behavior stays legacy (cl
 
 ### Admin console
 
-Signed-in as `geoffrey_kirk@trimble.com`, open **Admin console** (`/console`) to see every account: bases loaded/active, last NTRIP client access, and primary email (earliest member). Console admins can open or delete any account. Ordinary users still delete accounts they belong to from the account list or account page.
+Configure with `--console-admin` or `CONSOLE_ADMIN_EMAIL` (default `geoffrey_kirk@trimble.com`). That user can open **Admin console** (`/console`) to see every account (bases loaded/active, last NTRIP access, primary email) plus a recent **audit log** of admin UI actions. Console admins can open or delete any account.
+
+Admin UI POSTs require CSRF tokens; responses include security headers (`CSP`, `X-Frame-Options`, `Referrer-Policy`).
 
 ### CAS record
 
@@ -94,7 +96,9 @@ Mountpoints can be deleted individually from the admin UI.
 | Configuration UI | `127.0.0.1:3000` | Requires login |
 | Public URL | `https://3rdparty.trimbletools.com` | Used in magic login links |
 | Account NTRIP ports | auto `3001`–`9999` | Firewall pool; create blocked with warning when exhausted |
-| Admin console | `/console` | `geoffrey_kirk@trimble.com` only; all accounts overview |
+| Admin console | `/console` | `--console-admin` / `CONSOLE_ADMIN_EMAIL` (default `geoffrey_kirk@trimble.com`) |
+| Session TTL | 1 day | Magic-link browser sessions |
+| Secure cookies | on by default | `--secure-cookies=false` for plain HTTP local admin |
 | Upstream | `share.ibss.trimble.com:2101` | Shared IBSS caster |
 | User-Agent | `NTRIP-JCMBsoft-3rd-Party` | Sent on all upstream calls |
 | Database | `data/ntrip-accounts.db` | SQLite |
@@ -146,10 +150,11 @@ sudo useradd --system --no-create-home --shell /usr/sbin/nologin ntrip-accounts
 sudo install -m 644 scripts/ntrip-accounts.service /etc/systemd/system/
 ```
 
-3. Optional `/etc/default/ntrip-accounts` (Mailgun key; override flags via `EXTRA_OPTS` if needed):
+3. Optional `/etc/default/ntrip-accounts` (Mailgun key / console admin; override flags via `EXTRA_OPTS` if needed):
 
 ```bash
 MAILGUN_API_KEY=key-...
+CONSOLE_ADMIN_EMAIL=geoffrey_kirk@trimble.com
 ```
 
 4. Enable and start:

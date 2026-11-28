@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -18,7 +19,7 @@ import (
 	"github.com/gkirk/NTRIP-Accounts/internal/store"
 )
 
-var version = "1.6.2"
+var version = "1.7.0"
 
 func main() {
 	cfg := config.Default()
@@ -28,6 +29,8 @@ func main() {
 	upstreamPort := flag.Int("upstream-port", cfg.UpstreamPort, "Upstream caster port")
 	dbPath := flag.String("db", cfg.DBPath, "SQLite database path")
 	publicURL := flag.String("public-url", cfg.PublicURL, "Public base URL for magic login links")
+	secureCookies := flag.Bool("secure-cookies", cfg.SecureCookies, "Set Secure flag on admin cookies (required for HTTPS)")
+	consoleAdmin := flag.String("console-admin", cfg.ConsoleAdminEmail, "Email allowed to open /console (or CONSOLE_ADMIN_EMAIL)")
 	verboseLevel := flag.Int("verbose", 0, "Log verbosity: 0=info, 1=debug, 2=wire")
 	flag.Usage = func() {
 		fmt.Fprintf(flag.CommandLine.Output(), "NTRIP-Accounts version %s\n\n", version)
@@ -47,6 +50,11 @@ func main() {
 	cfg.UpstreamPort = *upstreamPort
 	cfg.DBPath = *dbPath
 	cfg.PublicURL = *publicURL
+	cfg.SecureCookies = *secureCookies
+	cfg.ConsoleAdminEmail = *consoleAdmin
+	if v := strings.TrimSpace(os.Getenv("CONSOLE_ADMIN_EMAIL")); v != "" {
+		cfg.ConsoleAdminEmail = v
+	}
 	cfg.UpstreamBaseURL = fmt.Sprintf("http://%s:%d", cfg.UpstreamHost, cfg.UpstreamPort)
 	cfg.VerboseLevel = *verboseLevel
 	cfg.UserAgent = config.DefaultUserAgent
@@ -81,13 +89,15 @@ func main() {
 		From:   config.MailgunFrom,
 	}, logger)
 	adminSrv := admin.New(mgr, admin.Options{
-		ListenHost: cfg.ListenHost,
-		ServerName: config.CASHost,
-		Upstream:   cfg.UpstreamBaseURL,
-		PublicURL:  cfg.PublicURL,
-		Version:    version,
-		Mailer:     mailer,
-		Logger:     logger,
+		ListenHost:        cfg.ListenHost,
+		ServerName:        config.CASHost,
+		Upstream:          fmt.Sprintf("ntrip://%s:%d", cfg.UpstreamHost, cfg.UpstreamPort),
+		PublicURL:         cfg.PublicURL,
+		Version:           version,
+		Mailer:            mailer,
+		Logger:            logger,
+		SecureCookies:     cfg.SecureCookies,
+		ConsoleAdminEmail: cfg.ConsoleAdminEmail,
 	})
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -103,6 +113,8 @@ func main() {
 		"mailgun_domain", config.MailgunDomain,
 		"mailgun_configured", mailer.Configured(),
 		"bootstrap_email", config.BootstrapEmail,
+		"console_admin", cfg.ConsoleAdminEmail,
+		"secure_cookies", cfg.SecureCookies,
 		"db", cfg.DBPath,
 		"verbose", cfg.VerboseLevel,
 	)
