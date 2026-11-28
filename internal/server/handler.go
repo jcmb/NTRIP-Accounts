@@ -72,6 +72,7 @@ func (h *Handler) ServeConn(rootCtx context.Context, conn net.Conn) {
 	}
 
 	if req.Method != "GET" {
+		h.logConnection(rootCtx, remote, "rejected", req, "method not implemented")
 		ntripproto.WriteError(conn, 501, "Not Implemented", req.IsV1)
 		return
 	}
@@ -82,6 +83,12 @@ func (h *Handler) ServeConn(rootCtx context.Context, conn net.Conn) {
 	}
 
 	h.handleStream(rootCtx, conn, reader, req, remote)
+}
+
+func (h *Handler) logConnection(ctx context.Context, remote, event string, req ntripproto.Request, detail string) {
+	if err := h.store.AppendConnectionLog(ctx, h.account.ID, remote, event, req.Mountpoint, req.Path, req.Username, req.HasAuth, detail); err != nil {
+		h.logger.Debug("connection log failed", "account_id", h.account.ID, "error", err)
+	}
 }
 
 func (h *Handler) handleSourcetable(ctx context.Context, conn net.Conn, req ntripproto.Request, remote string) {
@@ -98,6 +105,7 @@ func (h *Handler) handleSourcetable(ctx context.Context, conn net.Conn, req ntri
 		case authWrong:
 			h.logger.Info("sourcetable rejected: invalid 3rd-party password",
 				"account", acct.Name, "remote", remote, "user", req.Username)
+			h.logConnection(ctx, remote, "rejected", req, "invalid username/password")
 			ntripproto.WriteError(conn, 401, "invalid username/password", req.IsV1)
 			return
 		case authNone, authMatch:
@@ -113,13 +121,16 @@ func (h *Handler) handleSourcetable(ctx context.Context, conn net.Conn, req ntri
 		if err != nil {
 			h.logger.Warn("upstream sourcetable failed",
 				"account", h.account.Name, "remote", remote, "error", err)
+			h.logConnection(ctx, remote, "sourcetable", req, "upstream error")
 			ntripproto.WriteError(conn, 502, "Upstream sourcetable error", req.IsV1)
 			return
 		}
 		if er != nil {
+			h.logConnection(ctx, remote, "sourcetable", req, fmt.Sprintf("upstream HTTP %d", er.Code))
 			_, _ = conn.Write(upstream.FormatErrorResponse(er))
 			return
 		}
+		h.logConnection(ctx, remote, "sourcetable", req, "upstream passthrough")
 		if err := ntripproto.WriteSourcetableResponse(conn, string(body), req.IsV1); err != nil {
 			h.logger.Warn("sourcetable write error", "remote", remote, "error", err)
 		}
@@ -166,6 +177,7 @@ func (h *Handler) serveLocalSourcetable(ctx context.Context, conn net.Conn, acct
 		"mountpoints", len(mps),
 		"bytes", len(body),
 	)
+	h.logConnection(ctx, remote, "sourcetable", req, fmt.Sprintf("local %d mountpoints", len(mps)))
 	if err := ntripproto.WriteSourcetableResponse(conn, body, req.IsV1); err != nil {
 		h.logger.Warn("sourcetable write error", "remote", remote, "error", err)
 	}
@@ -203,6 +215,7 @@ func (h *Handler) handleStream(ctx context.Context, conn net.Conn, reader *bufio
 		case authWrong:
 			h.logger.Info("stream rejected: invalid 3rd-party password",
 				"account", acct.Name, "remote", remote, "user", req.Username, "mountpoint", req.Mountpoint)
+			h.logConnection(ctx, remote, "rejected", req, "invalid username/password")
 			ntripproto.WriteError(conn, 401, "invalid username/password", req.IsV1)
 			return
 		case authMatch:
@@ -215,6 +228,7 @@ func (h *Handler) handleStream(ctx context.Context, conn net.Conn, reader *bufio
 					"mountpoint", mp.Mountpoint,
 					"ibss_user", mp.Username,
 				)
+				h.logConnection(ctx, remote, "stream", req, "inject IBSS credentials")
 				h.runUpstreamStream(ctx, conn, reader, req, remote, cred, stripAuthorization(req.Headers))
 				return
 			}
@@ -226,11 +240,15 @@ func (h *Handler) handleStream(ctx context.Context, conn net.Conn, reader *bufio
 				"up", mpErr == nil && mp.Up,
 				"has_saved_password", mpErr == nil && mp.Password != "",
 			)
+			h.logConnection(ctx, remote, "stream", req, "passthrough (unknown/down/no saved creds)")
 			// Fall through to passthrough with client auth.
+			h.runPassthrough(ctx, conn, reader, req, remote)
+			return
 		}
 	}
 
 	// Mountpoint stream: forward to IBSS. Client Authorization passed through when present.
+	h.logConnection(ctx, remote, "stream", req, "passthrough")
 	h.runPassthrough(ctx, conn, reader, req, remote)
 }
 

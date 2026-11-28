@@ -221,6 +221,12 @@ var accountTmpl = template.Must(template.New("account").Parse(`<!DOCTYPE html>
 </form>
 
 <h2>Mountpoints ({{len .Mountpoints}})</h2>
+<form class="inline" method="post" action="/account/refresh-status" style="margin-bottom:0.75rem">
+<input type="hidden" name="csrf_token" value="{{.CSRF}}">
+<input type="hidden" name="id" value="{{.Account.ID}}">
+<button type="submit">Refresh connection status</button>
+</form>
+<p class="muted">Probes IBSS for every mountpoint with a saved password and updates up/down status.</p>
 {{if .Mountpoints}}
 <table>
 <thead><tr><th>Mountpoint</th><th>Server name</th><th>Format</th><th>User</th><th>Password</th><th>Status</th><th>Notes</th><th></th></tr></thead>
@@ -251,6 +257,29 @@ var accountTmpl = template.Must(template.New("account").Parse(`<!DOCTYPE html>
 </table>
 {{else}}
 <p class="muted">No mountpoints stored. Add a stream from IBSS above.</p>
+{{end}}
+
+<h2>Connection log</h2>
+<p class="muted">Recent NTRIP client activity on this account’s port (newest first).</p>
+{{if .Connections}}
+<table>
+<thead><tr><th>When</th><th>Remote</th><th>Event</th><th>Mountpoint</th><th>User</th><th>Auth</th><th>Detail</th></tr></thead>
+<tbody>
+{{range .Connections}}
+<tr>
+<td>{{.When}}</td>
+<td><code>{{.Remote}}</code></td>
+<td><code>{{.Event}}</code></td>
+<td>{{if .Mountpoint}}<code>{{.Mountpoint}}</code>{{else}}—{{end}}</td>
+<td>{{if .Username}}{{.Username}}{{else}}—{{end}}</td>
+<td>{{if .HasAuth}}yes{{else}}no{{end}}</td>
+<td>{{if .Detail}}{{.Detail}}{{else}}—{{end}}</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+{{else}}
+<p class="muted">No connections recorded yet.</p>
 {{end}}
 
 <form class="block" method="post" action="/account/delete" onsubmit="return confirm('Delete account {{.Account.Name}}? This cannot be undone.');">
@@ -439,6 +468,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/account/update", s.withAuth(s.withCSRF(s.handleUpdate)))
 	mux.HandleFunc("/account/delete", s.withAuth(s.withCSRF(s.handleDelete)))
 	mux.HandleFunc("/account/import", s.withAuth(s.withCSRF(s.handleImport)))
+	mux.HandleFunc("/account/refresh-status", s.withAuth(s.withCSRF(s.handleRefreshStatus)))
 	mux.HandleFunc("/account/member/add", s.withAuth(s.withCSRF(s.handleMemberAdd)))
 	mux.HandleFunc("/account/member/remove", s.withAuth(s.withCSRF(s.handleMemberRemove)))
 	mux.HandleFunc("/mountpoint/delete", s.withAuth(s.withCSRF(s.handleDeleteMountpoint)))
@@ -525,6 +555,16 @@ type mountpointRow struct {
 	IsCMRx        bool
 }
 
+type connectionRow struct {
+	When       string
+	Remote     string
+	Event      string
+	Mountpoint string
+	Username   string
+	HasAuth    bool
+	Detail     string
+}
+
 type memberRow struct {
 	Email string
 }
@@ -548,6 +588,7 @@ type accountData struct {
 	ImportPassword         string
 	ImportSave             bool
 	CSRF                   string
+	Connections            []connectionRow
 }
 
 type importForm struct {
@@ -760,6 +801,23 @@ func (s *Server) renderAccount(w http.ResponseWriter, r *http.Request, id int64,
 	for _, m := range members {
 		memberRows = append(memberRows, memberRow{Email: m})
 	}
+	connEntries, _ := s.mgr.Store().ListConnectionLog(ctx, id, 100)
+	connRows := make([]connectionRow, 0, len(connEntries))
+	for _, e := range connEntries {
+		when := ""
+		if !e.At.IsZero() {
+			when = e.At.Local().Format("2006-01-02 15:04:05")
+		}
+		connRows = append(connRows, connectionRow{
+			When:       when,
+			Remote:     e.Remote,
+			Event:      e.Event,
+			Mountpoint: e.Mountpoint,
+			Username:   e.Username,
+			HasAuth:    e.HasAuth,
+			Detail:     e.Detail,
+		})
+	}
 	_ = accountTmpl.Execute(w, accountData{
 		Email:                  email,
 		Version:                s.version,
@@ -779,6 +837,7 @@ func (s *Server) renderAccount(w http.ResponseWriter, r *http.Request, id int64,
 		ImportPassword:         form.Password,
 		ImportSave:             form.Save,
 		CSRF:                   s.ensureCSRFToken(w, r),
+		Connections:            connRows,
 	})
 }
 
@@ -856,6 +915,24 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 	s.audit(r, email, "account_delete", "", id)
 	_ = s.mgr.Reload(ctx)
 	s.redirectFlash(w, r, ret, "Account deleted", false)
+}
+
+func (s *Server) handleRefreshStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "POST required", 405)
+		return
+	}
+	id, _ := strconv.ParseInt(r.FormValue("id"), 10, 64)
+	email, ok := s.requireAccountMember(w, r, id)
+	if !ok {
+		return
+	}
+	if err := s.mgr.RefreshMountpointStatus(r.Context(), id); err != nil {
+		s.redirectFlash(w, r, fmt.Sprintf("/account?id=%d", id), err.Error(), true)
+		return
+	}
+	s.audit(r, email, "mountpoint_refresh_status", "", id)
+	s.redirectFlash(w, r, fmt.Sprintf("/account?id=%d", id), "Mountpoint connection status refreshed", false)
 }
 
 func (s *Server) handleImport(w http.ResponseWriter, r *http.Request) {

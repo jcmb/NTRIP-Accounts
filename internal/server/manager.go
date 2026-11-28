@@ -60,6 +60,18 @@ func (m *Manager) Store() *store.Store {
 	return m.store
 }
 
+// RefreshMountpointStatus probes IBSS for all monitored streams on the account
+// and updates up/down + last-check times.
+func (m *Manager) RefreshMountpointStatus(ctx context.Context, accountID int64) error {
+	acct, err := m.store.GetAccount(ctx, accountID)
+	if err != nil {
+		return err
+	}
+	h := NewHandler(m.cfg, m.store, m.upstream, m.logger, acct, m.version)
+	h.refreshMountpointCredentials(ctx, acct)
+	return nil
+}
+
 // Run loads accounts and keeps listeners alive until ctx is cancelled.
 func (m *Manager) Run(ctx context.Context) error {
 	m.mu.Lock()
