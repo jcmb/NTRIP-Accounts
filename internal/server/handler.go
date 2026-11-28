@@ -153,9 +153,15 @@ func (h *Handler) serveLocalSourcetable(ctx context.Context, conn net.Conn, acct
 		if err == nil {
 			filtered := mps[:0]
 			for _, m := range mps {
-				if m.Username != "" {
-					filtered = append(filtered, m)
+				// Online only needs a saved username; single-password mode also
+				// requires a saved password or the stream is omitted from the ST.
+				if m.Username == "" {
+					continue
 				}
+				if acct.SinglePasswordConfigured() && m.Password == "" {
+					continue
+				}
+				filtered = append(filtered, m)
 			}
 			mps = filtered
 		}

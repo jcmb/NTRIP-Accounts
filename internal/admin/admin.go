@@ -157,7 +157,7 @@ var accountTmpl = template.Must(template.New("account").Parse(`<!DOCTYPE html>
 <input type="password" id="account-password" name="account_password" value="{{.Account.Password}}" autocomplete="off">
 <label class="inline"><input type="checkbox" id="show-account-password" onclick="toggleAccountPassword()"> Show password</label>
 </div>
-{{if .WarnMissingStreamCreds}}<p class="warning">Single 3rd-party password works best when every mountpoint has a saved IBSS username and password. Some streams are missing credentials.</p>{{end}}
+{{if .WarnMissingStreamCreds}}<p class="warning">Single 3rd-party password requires every mountpoint has a saved IBSS username and password. Some streams are missing credentials and will not be included in the source table.</p>{{end}}
 </div>
 
 <div class="settings-section">
